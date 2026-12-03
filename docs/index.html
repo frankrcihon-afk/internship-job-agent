@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <title>Internship Job Agent — Live Web App</title>
 <style>
   :root { --bg:#0f1420; --card:#1a2233; --line:#2b3852; --text:#e8edf5;
@@ -224,7 +225,59 @@ function sget(k, fallback) {
   const v = localStorage.getItem(`ija:${NS}:${k}`);
   return v ? JSON.parse(v) : fallback;
 }
-function sset(k, v) { localStorage.setItem(`ija:${NS}:${k}`, JSON.stringify(v)); }
+function sset(k, v) { localStorage.setItem(`ija:${NS}:${k}`, JSON.stringify(v)); sbSync(k, v); }
+
+// ---------- real backend (Supabase) ----------
+// Site owner: paste your project's URL + anon key (Project Settings -> API).
+// The anon key is safe to publish — Row Level Security protects the data.
+// Until these are set, the site runs in local (this-browser) mode.
+const SUPABASE_URL = '';
+const SUPABASE_ANON_KEY = '';
+let SB = null, SB_USER = null, SB_ROLE = 'seeker';
+if (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase)
+  SB = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const SB_KINDS = { profile: 'job_profile', settings: 'job_settings', tracker: 'job_tracker' };
+async function sbSync(k, v) {
+  if (!SB || !SB_USER || !SB_KINDS[k]) return;
+  try {
+    await SB.from('user_data').upsert({ user_id: SB_USER.id, kind: SB_KINDS[k], data: v, updated_at: new Date().toISOString() });
+    if (k === 'settings') await SB.from('profiles').update({
+      visible_to_recruiters: !!v.visible_to_recruiters }).eq('id', SB_USER.id);
+    if (k === 'profile') await SB.from('profiles').update({
+      skills: v.claimable_skills || [] }).eq('id', SB_USER.id);
+  } catch (e) { /* local copy remains the fallback */ }
+}
+async function sbPullUserData() {
+  const { data } = await SB.from('user_data').select('kind, data').eq('user_id', SB_USER.id);
+  for (const row of data || []) {
+    const localKey = Object.keys(SB_KINDS).find(k => SB_KINDS[k] === row.kind);
+    if (localKey) localStorage.setItem(`ija:${NS}:${localKey}`, JSON.stringify(row.data));
+  }
+  const { data: prof } = await SB.from('profiles').select('role, premium').eq('id', SB_USER.id).single();
+  if (prof) {
+    SB_ROLE = prof.role || 'seeker';
+    localStorage.setItem(`ija:${NS}:premium`, JSON.stringify(!!prof.premium));
+  }
+}
+async function sbOnSession(session) {
+  if (!SB) return;
+  if (session && session.user) {
+    SB_USER = session.user;
+    NS = 'sb:' + session.user.id;
+    localStorage.setItem('ija:session', NS);
+    await sbPullUserData();
+  } else {
+    SB_USER = null; SB_ROLE = 'seeker';
+    if (NS.startsWith('sb:')) { NS = 'guest'; localStorage.removeItem('ija:session'); }
+  }
+  reloadUserData();
+}
+async function sbFetchSiteJobs() {
+  const { data } = await SB.from('site_jobs').select('*').order('published', { ascending: false });
+  return (data || []).map(j => ({ id: j.id, title: j.title, company: j.company,
+    location: j.location || '', deadlineText: j.deadline_text || '', desc: j.description || '',
+    poster: j.poster, published: j.published }));
+}
 let PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
 let SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
 let TRACKER = sget('tracker', []);
@@ -454,8 +507,8 @@ async function loadFeed() {
   const extraResults = await Promise.allSettled(extra);
   const allResults = results.concat(extraResults);
   FEED = allResults.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  // Jobs posted by recruiters on this site join the feed too.
-  const siteJobs = JSON.parse(localStorage.getItem('ija:sitejobs') || '[]');
+  // Jobs posted by recruiters join the feed too (database when connected).
+  const siteJobs = SB ? await sbFetchSiteJobs() : JSON.parse(localStorage.getItem('ija:sitejobs') || '[]');
   const sitePicks = siteJobs.map(sj => makePick({ company: sj.company, id: sj.id,
     title: sj.title, url: '', location: sj.location, published: sj.published,
     text: sj.desc + (sj.deadlineText ? '\nApply by ' + sj.deadlineText : ''),
@@ -685,6 +738,23 @@ function hashPw(pw) { // demo-grade hash — local accounts only, not a security
 }
 function renderAuth() {
   const bar = document.getElementById('authBar');
+  if (SB) {
+    if (SB_USER) {
+      bar.innerHTML = `<span class="small">👋 Signed in as <b>${SB_USER.email}</b>${SB_ROLE === 'recruiter' ? ' (recruiter)' : ''} — cloud account: your feed, profile and tracker sync across devices.</span>
+        <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
+    } else {
+      bar.innerHTML = `<div class="row" style="max-width:680px">
+          <input id="authName" placeholder="Email">
+          <input id="authPw" type="password" placeholder="Password">
+          <select id="authRole"><option value="seeker">Job seeker</option><option value="recruiter">Recruiter</option></select>
+          <button onclick="signIn()">Sign in</button>
+          <button onclick="signUp()" style="background:transparent; border:1px solid var(--line); color:var(--text)">Create account</button>
+        </div>
+        <div style="margin-top:8px"><button class="chip" onclick="sbGoogle()">Sign in with Google</button></div>
+        <span class="small">Real accounts on the site's database — they work on any device. The account-type choice applies when you create an account.</span>`;
+    }
+    return;
+  }
   if (NS !== 'guest') {
     const gname = sessionStorage.getItem('ija:gname');
     bar.innerHTML = `<span class="small">👋 Signed in as <b>${gname || NS}</b>${currentRole() === 'recruiter' ? ' (recruiter)' : ''} — your feed, profile and tracker are personalized to you.</span>
@@ -704,8 +774,12 @@ function renderAuth() {
   }
 }
 function currentRole() {
+  if (SB) return SB_ROLE;
   const rec = getUsers()[NS];
   return (rec && typeof rec === 'object' && rec.role) || 'seeker';
+}
+async function sbGoogle() {
+  await SB.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href } });
 }
 function reloadUserData() {
   PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
@@ -714,9 +788,19 @@ function reloadUserData() {
   renderAuth(); applySettings(); loadTracker(); loadFeed();
   renderPremium(); applyPremiumLocks(); renderRecruiter(); renderLike();
 }
-function signUp() {
+async function signUp() {
   const name = document.getElementById('authName').value.trim();
   const pw = document.getElementById('authPw').value;
+  if (SB) {
+    if (!name || !pw) { alert('Enter an email and a password.'); return; }
+    const role = (document.getElementById('authRole') || {}).value || 'seeker';
+    const { data, error } = await SB.auth.signUp({ email: name, password: pw });
+    if (error) { alert('Sign-up failed: ' + error.message); return; }
+    if (data.user) await SB.from('profiles').upsert({ id: data.user.id, email: name, role });
+    alert(data.session ? 'Account created in the site database ✓ — you are signed in.' :
+      'Account created ✓ — check your email to confirm it, then sign in.');
+    return;
+  }
   if (!name || !pw) { alert('Pick a username and a password.'); return; }
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
@@ -726,16 +810,22 @@ function signUp() {
   reloadUserData();
   alert(`Account saved ✓ — welcome, ${name}. Your account lives on this device and you'll stay signed in on your next visit.`);
 }
-function signIn() {
+async function signIn() {
   const name = document.getElementById('authName').value.trim();
   const pw = document.getElementById('authPw').value;
+  if (SB) {
+    const { error } = await SB.auth.signInWithPassword({ email: name, password: pw });
+    if (error) alert('Sign-in failed: ' + error.message);
+    return; // sbOnSession fires via onAuthStateChange
+  }
   const rec = getUsers()[name];
   const stored = typeof rec === 'string' ? rec : (rec && rec.pw);
   if (stored !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
   NS = name; localStorage.setItem('ija:session', name);
   reloadUserData();
 }
-function signOut() {
+async function signOut() {
+  if (SB) { await SB.auth.signOut(); return; }
   NS = 'guest'; localStorage.removeItem('ija:session'); sessionStorage.removeItem('ija:session');
   reloadUserData();
 }
@@ -846,6 +936,11 @@ function confirmApplied(j) {
     status: 'submitted', date: new Date().toISOString().slice(0, 10), confirmation: code });
   sset('tracker', TRACKER);
   loadTracker();
+  if (SB && SB_USER) {
+    SB.from('applications').upsert({ user_id: SB_USER.id, req_id: String(j.id),
+      company: j.company, role: j.title, status: 'submitted',
+      confirmation: existing && existing.confirmation ? existing.confirmation : code }).then(() => {});
+  }
   alert(`✅ Application confirmed for ${j.title} at ${j.company}.\nConfirmation code: ${existing && existing.confirmation ? existing.confirmation : code}\nFind it any time in your tracker — the Receipt button downloads your copy.`);
 }
 function downloadReceipt(reqId) {
@@ -912,11 +1007,21 @@ function resumeNote() {
 
 // ---------- recruiter hub ----------
 function getSiteJobs() { return JSON.parse(localStorage.getItem('ija:sitejobs') || '[]'); }
-function postRecruiterJob() {
+async function postRecruiterJob() {
   const job = { id: 'rj-' + Date.now(), title: rjTitle.value.trim(), company: rjCompany.value.trim(),
     location: rjLocation.value.trim(), deadlineText: rjDeadline.value.trim(),
     desc: rjDesc.value.trim(), poster: NS, published: new Date().toISOString() };
   if (!job.title || !job.company) { alert('Give the posting a title and company.'); return; }
+  if (SB) {
+    if (!SB_USER) { alert('Sign in as a recruiter first.'); return; }
+    const { error } = await SB.from('site_jobs').insert({ id: job.id, poster: SB_USER.id,
+      poster_email: SB_USER.email, title: job.title, company: job.company,
+      location: job.location, description: job.desc, deadline_text: job.deadlineText });
+    if (error) { alert('Posting failed: ' + error.message); return; }
+    alert('Posted to the database — every visitor sees it in their feed now.');
+    renderRecruiter(); loadFeed();
+    return;
+  }
   const jobs = getSiteJobs(); jobs.push(job);
   localStorage.setItem('ija:sitejobs', JSON.stringify(jobs));
   alert('Posted — it now appears in seekers\' feeds on this site.');
@@ -928,6 +1033,7 @@ function renderRecruiter() {
   const isRec = currentRole() === 'recruiter';
   sec.style.display = isRec ? '' : 'none';
   if (!isRec) return;
+  if (SB) { sbRenderRecruiter(); return; }
   const mine = getSiteJobs().filter(j => j.poster === NS);
   let html = `<p class="small"><b>Your postings:</b> ${mine.length}</p>`;
   const applicants = [];
@@ -954,6 +1060,23 @@ function renderRecruiter() {
   }
   html += `<p class="small"><b>Candidates who opted in:</b><br>${candidates.join('<br>') || 'none yet — seekers opt in under Customize'}</p>`;
   document.getElementById('recruiterOut').innerHTML = html;
+}
+
+async function sbRenderRecruiter() {
+  const out = document.getElementById('recruiterOut');
+  const { data: mine } = await SB.from('site_jobs').select('*').eq('poster', SB_USER.id);
+  let html = `<p class="small"><b>Your postings (database):</b> ${(mine || []).length}</p>`;
+  if (mine && mine.length) {
+    const { data: apps } = await SB.from('applications').select('*')
+      .in('req_id', mine.map(j => j.id)).eq('status', 'submitted');
+    html += `<p class="small"><b>Applicants to your postings:</b><br>` +
+      ((apps || []).map(a => `${a.role} — confirmed ${a.confirmation || ''} on ${a.date}`).join('<br>') || 'none yet') + '</p>';
+  }
+  const { data: cands } = await SB.from('profiles').select('email, display_name, skills')
+    .eq('visible_to_recruiters', true);
+  html += `<p class="small"><b>Candidates who opted in:</b><br>` +
+    ((cands || []).map(c => `${c.display_name || c.email} — skills: ${(c.skills || []).slice(0, 6).join(', ')}`).join('<br>') || 'none yet') + '</p>';
+  out.innerHTML = html;
 }
 
 // ---------- daily briefing ----------
@@ -1005,12 +1128,33 @@ function generateBriefing() {
 
 // ---------- like button ----------
 function renderLike() {
+  const btn = document.getElementById('likeBtn');
+  if (!btn) return;
+  if (SB) {
+    SB.from('likes').select('user_id', { count: 'exact' }).eq('site', 'job')
+      .then(async ({ count }) => {
+        let liked = false;
+        if (SB_USER) {
+          const { data } = await SB.from('likes').select('user_id')
+            .eq('site', 'job').eq('user_id', SB_USER.id);
+          liked = !!(data && data.length);
+        }
+        btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${count || 0}`;
+        btn.dataset.liked = liked ? '1' : '';
+      });
+    return;
+  }
   const likes = parseInt(localStorage.getItem('ija:likes') || '0', 10);
   const liked = !!sget('liked', false);
-  const btn = document.getElementById('likeBtn');
-  if (btn) btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${likes}`;
+  btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${likes}`;
 }
-function likeSite() {
+async function likeSite() {
+  if (SB) {
+    if (!SB_USER) { alert('Sign in to like the site — likes are counted in the database, one per account.'); return; }
+    await SB.from('likes').insert({ site: 'job', user_id: SB_USER.id });
+    renderLike();
+    return;
+  }
   if (sget('liked', false)) return;
   localStorage.setItem('ija:likes', String(parseInt(localStorage.getItem('ija:likes') || '0', 10) + 1));
   sset('liked', true);
@@ -1019,6 +1163,10 @@ function likeSite() {
 
 renderAuth();
 renderLike();
+if (SB) {
+  SB.auth.getSession().then(({ data }) => sbOnSession(data.session));
+  SB.auth.onAuthStateChange((_event, session) => sbOnSession(session));
+}
 renderPremium();
 applyPremiumLocks();
 renderRecruiter();
