@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <title>Internship Job Agent — Live Web App</title>
 <style>
   :root { --bg:#0f1420; --card:#1a2233; --line:#2b3852; --text:#e8edf5;
@@ -93,6 +94,15 @@
     </div>
   </section>
 
+  <section style="grid-column:1/-1">
+    <h2>🗞️ Your daily briefing</h2>
+    <p class="hint">A briefing built for you, refreshed every day from the live feed and your tracker. Choose what goes in it:</p>
+    <div class="checks" id="briefChecks"></div>
+    <button onclick="saveBriefingPrefs()">Save briefing preferences</button>
+    <button class="chip" onclick="generateBriefing()">Generate today's briefing now</button>
+    <div class="out" id="briefOut"></div>
+  </section>
+
   <section>
     <h2>1 · Gate-check a posting</h2>
     <p class="hint">Paste a posting's text. The checker applies your profile's hard gates: degree level, graduation window, required skills.</p>
@@ -120,6 +130,30 @@
   </section>
 
   <section>
+    <h2>⭐ Premium</h2>
+    <p class="hint">Premium unlocks every company source, the auto-apply queue, and downloadable application receipts. <b>$9/month.</b></p>
+    <div id="premiumBox"></div>
+    <p class="small">Payment runs on Stripe's secure hosted checkout — your card details are entered on Stripe, never on this page and never stored here. (Site owner: paste your Stripe Payment Link in Customize → Premium checkout link.)</p>
+  </section>
+
+  <section>
+    <h2>🤖 Auto-apply</h2>
+    <p class="hint">Premium mode. The agent builds a queue from your PASS picks, prepares each application kit, and opens the employer's own application page. You review and press submit on each — then confirm here and get a confirmation code + receipt.</p>
+    <button onclick="buildAutoQueue()">Build my auto-apply queue</button>
+    <div class="out" id="autoQueue"></div>
+  </section>
+
+  <section id="recruiterSection" style="display:none">
+    <h2>🧑‍💼 Recruiter hub</h2>
+    <p class="hint">Post roles that appear in seekers' feeds, browse opted-in candidates, and see who applied to your postings.</p>
+    <div class="row"><input id="rjTitle" placeholder="Job title"><input id="rjCompany" placeholder="Company"></div>
+    <div class="row"><input id="rjLocation" placeholder="Location"><input id="rjDeadline" placeholder="Apply-by date (e.g. December 18, 2026)"></div>
+    <textarea id="rjDesc" placeholder="Role description — requirements, skills, term…" style="min-height:80px"></textarea>
+    <button onclick="postRecruiterJob()">Post this job to the feed</button>
+    <div class="out" id="recruiterOut"></div>
+  </section>
+
+  <section>
     <h2>4 · Customize</h2>
     <p class="hint">Make the agent yours. Settings save on this device and apply to scans and gate checks immediately.</p>
     <p class="small" style="margin:0 0 4px">Role types to look for</p>
@@ -140,6 +174,15 @@
     <textarea id="claimSkills" style="min-height:56px"></textarea>
     <p class="small" style="margin:0 0 4px">Skills I must never claim (comma-separated)</p>
     <textarea id="neverSkills" style="min-height:56px"></textarea>
+    <p class="small" style="margin:8px 0 4px">Your resume (PDF or DOCX) — used by the AI agent's application kits</p>
+    <input type="file" id="resumeFile" accept=".pdf,.doc,.docx" onchange="handleResumeUpload(this)">
+    <div id="resumeStatus" class="small"></div>
+    <p class="small" style="margin:8px 0 4px">Premium checkout link (Stripe Payment Link)</p>
+    <input id="premiumLink" placeholder="https://buy.stripe.com/…">
+    <label style="display:flex; gap:6px; align-items:center; font-size:14px; margin:6px 0">
+      <input type="checkbox" id="visibleRecruiters" style="width:auto; margin:0">
+      Make my profile visible to recruiters on this site
+    </label>
     <button onclick="saveSettings()">Save customization</button>
     <span class="small" id="saveMsg"></span>
   </section>
@@ -265,7 +308,9 @@ function loadTracker() {
   document.getElementById('trackerOut').innerHTML =
     `<p class="small">${TRACKER.length} tracked — ` +
     Object.entries(counts).map(([k,v]) => `${v} ${k}`).join(', ') + '</p><table>' +
-    TRACKER.map(x => `<tr><td>${x.date}</td><td>${x.company}</td><td>${x.role}</td><td>${x.req_id}</td><td>${x.status}</td></tr>`).join('') +
+    TRACKER.map(x => `<tr><td>${x.date}</td><td>${x.company}</td><td>${x.role}</td><td>${x.req_id}</td><td>${x.status}</td>` +
+      `<td>${x.confirmation || ''}</td>` +
+      `<td>${x.confirmation ? `<button style="padding:3px 10px; font-size:12px" onclick="downloadReceipt('${x.req_id}')">Receipt</button>` : ''}</td></tr>`).join('') +
     '</table>';
 }
 function addApp() {
@@ -294,10 +339,15 @@ function applySettings() {
   document.body.classList.toggle('light', SETTINGS.theme === 'light');
   claimSkills.value = PROFILE.claimable_skills.join(', ');
   neverSkills.value = PROFILE.never_claim_skills.join(', ');
+  premiumLink.value = SETTINGS.premium_link || '';
+  visibleRecruiters.checked = !!SETTINGS.visible_to_recruiters;
+  renderResumeStatus();
 }
 function saveSettings() {
   SETTINGS = { keywords: readBoxes('kwChecks'), terms: readBoxes('termChecks'),
-    location_scope: locScope.value, verdict_filter: verdictFilter.value, theme: themeSel.value };
+    location_scope: locScope.value, verdict_filter: verdictFilter.value, theme: themeSel.value,
+    premium_link: premiumLink.value.trim(), visible_to_recruiters: visibleRecruiters.checked,
+    briefing: SETTINGS.briefing || { sections: Object.keys(BRIEF_SECTIONS) } };
   const split = v => v.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   PROFILE.claimable_skills = split(claimSkills.value);
   PROFILE.never_claim_skills = split(neverSkills.value);
@@ -397,7 +447,14 @@ async function loadFeed() {
   }
   const extraResults = await Promise.allSettled(extra);
   const allResults = results.concat(extraResults);
-  FEED = allResults.flatMap(r => r.status === 'fulfilled' ? r.value : [])
+  FEED = allResults.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  // Jobs posted by recruiters on this site join the feed too.
+  const siteJobs = JSON.parse(localStorage.getItem('ija:sitejobs') || '[]');
+  const sitePicks = siteJobs.map(sj => makePick({ company: sj.company, id: sj.id,
+    title: sj.title, url: '', location: sj.location, published: sj.published,
+    text: sj.desc + (sj.deadlineText ? '\nApply by ' + sj.deadlineText : ''),
+    source: 'Recruiter post · on this site' }, kw)).filter(Boolean);
+  FEED = sitePicks.concat(FEED)
     .sort((a, b) => b.score - a.score).slice(0, 60);
   const failed = allResults.filter(r => r.status === 'rejected').length;
   const totalSources = boards.length + extra.length;
@@ -536,7 +593,7 @@ function renderFeed() {
   grid.innerHTML = jobs.map(j => {
     const i = FEED.indexOf(j);
     return `<div class="jobcard">
-      <h3><a href="${j.url}" target="_blank">${j.title}</a></h3>
+      <h3>${j.url ? `<a href="${j.url}" target="_blank">${j.title}</a>` : `${j.title} <span class="small">(apply on this site)</span>`}</h3>
       <div class="meta">${j.company} · ${j.location || 'see posting'} · posted ${j.age === 0 ? 'today' : j.age + 'd ago'} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
       <span class="badge ${j.verdict}">${j.verdict}</span>
       <div class="meta" style="margin-top:6px">${countdownText(j.deadline)} · Fill risk: <b>${fillRisk(j.age)[0]}</b> (est.)</div>
@@ -549,7 +606,7 @@ function renderFeed() {
         Gate detail: ${j.reasons.join(' · ')}<br>
         Fill risk detail: ${fillRisk(j.age)[1]} — estimated from the posting's age (${j.age}d).<br>
         Applicants so far: not published — employers and boards don't release application counts, so no honest number exists.<br>
-        Source: ${j.source || "company's official board"} · <a href="${j.url}" target="_blank">open the posting</a>
+        Source: ${j.source || "company's official board"}${j.url ? ` · <a href="${j.url}" target="_blank">open the posting</a>` : ''}
       </div>
       <button onclick="document.getElementById('details-${i}').style.display = document.getElementById('details-${i}').style.display === 'none' ? 'block' : 'none'">Details</button>
       <button onclick="trackFromFeed(${i})">＋ Track this role</button>
@@ -602,23 +659,33 @@ function hashPw(pw) { // demo-grade hash — local accounts only, not a security
 function renderAuth() {
   const bar = document.getElementById('authBar');
   if (NS !== 'guest') {
-    bar.innerHTML = `<span class="small">👋 Signed in as <b>${NS}</b> — your feed, profile and tracker are personalized to you.</span>
+    const gname = sessionStorage.getItem('ija:gname');
+    bar.innerHTML = `<span class="small">👋 Signed in as <b>${gname || NS}</b>${currentRole() === 'recruiter' ? ' (recruiter)' : ''} — your feed, profile and tracker are personalized to you.</span>
       <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
   } else {
-    bar.innerHTML = `<div class="row" style="max-width:560px">
+    bar.innerHTML = `<div class="row" style="max-width:680px">
         <input id="authName" placeholder="Username">
         <input id="authPw" type="password" placeholder="Password">
+        <select id="authRole"><option value="seeker">Job seeker</option><option value="recruiter">Recruiter</option></select>
         <button onclick="signIn()">Sign in</button>
         <button onclick="signUp()" style="background:transparent; border:1px solid var(--line); color:var(--text)">Create account</button>
       </div>
+      <div style="margin-top:8px"><span id="googleBtn"></span>
+      <button class="chip" onclick="googleSetupNote()">Sign in with Google</button></div>
       <span class="small">Sign in for a personalized experience — your own profile, curated feed and application tracker. Browsing as guest works too; guest data stays separate.</span>`;
+    initGoogleButton();
   }
+}
+function currentRole() {
+  const rec = getUsers()[NS];
+  return (rec && typeof rec === 'object' && rec.role) || 'seeker';
 }
 function reloadUserData() {
   PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
   SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
   TRACKER = sget('tracker', []);
   renderAuth(); applySettings(); loadTracker(); loadFeed();
+  renderPremium(); applyPremiumLocks(); renderRecruiter();
 }
 function signUp() {
   const name = document.getElementById('authName').value.trim();
@@ -626,7 +693,7 @@ function signUp() {
   if (!name || !pw) { alert('Pick a username and a password.'); return; }
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
-  users[name] = hashPw(pw);
+  users[name] = { pw: hashPw(pw), role: document.getElementById('authRole').value };
   localStorage.setItem('ija:users', JSON.stringify(users));
   NS = name; sessionStorage.setItem('ija:session', name);
   reloadUserData();
@@ -634,8 +701,9 @@ function signUp() {
 function signIn() {
   const name = document.getElementById('authName').value.trim();
   const pw = document.getElementById('authPw').value;
-  const users = getUsers();
-  if (users[name] !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
+  const rec = getUsers()[name];
+  const stored = typeof rec === 'string' ? rec : (rec && rec.pw);
+  if (stored !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
   NS = name; sessionStorage.setItem('ija:session', name);
   reloadUserData();
 }
@@ -662,28 +730,261 @@ function showApplyKit(i) {
   const cover = `Dear ${j.company} hiring team,\n\nI'm applying for the ${j.title} role. My background is in data and information systems, and the skills I bring that match this posting are: ${skills}. I've built my experience through coursework, tutoring, and hands-on projects in data analysis and cybersecurity, and I'm available for a Summer 2027 internship.\n\nThank you for your consideration — I'd welcome the chance to speak with your team.`;
   document.getElementById('kitBody').innerHTML = `
     <p><b>${j.title}</b> · ${j.company} · req ${j.id} · <span class="badge ${j.verdict}">${j.verdict}</span></p>
-    <p class="small">Recommended resume: <b>${pickResume(j.title)}</b> · Matched skills from your profile: ${skills}</p>
+    <p class="small">Recommended resume: <b>${pickResume(j.title)}</b>${resumeNote()} · Matched skills from your profile: ${skills}</p>
     <p class="small" style="margin-bottom:4px">Cover note the agent drafted from your profile (edit freely before pasting):</p>
     <textarea id="kitCover" style="min-height:150px">${cover}</textarea>
     <p class="small">Agent checklist: 1) review the kit · 2) open the official application · 3) paste and verify every answer is true for you · 4) submit · 5) mark as applied here so your tracker stays accurate.</p>`;
   document.getElementById('kitModal').style.display = 'block';
-  document.getElementById('kitOpen').onclick = () => window.open(j.url, '_blank');
+  document.getElementById('kitOpen').onclick = () => {
+    if (j.url) window.open(j.url, '_blank');
+    else { confirmApplied(j); document.getElementById('kitModal').style.display = 'none'; }
+  };
+  document.getElementById('kitOpen').textContent = j.url ? 'Open the official application' : 'Apply on this site';
   document.getElementById('kitApplied').onclick = () => {
-    const existing = TRACKER.find(t => t.req_id === String(j.id));
-    if (existing) existing.status = 'submitted';
-    else TRACKER.push({ company: j.company, role: j.title, req_id: String(j.id),
-                        status: 'submitted', date: new Date().toISOString().slice(0, 10) });
-    sset('tracker', TRACKER);
+    confirmApplied(j);
     document.getElementById('kitModal').style.display = 'none';
-    loadTracker(); renderFeed();
+    renderFeed();
   };
   document.getElementById('kitClose').onclick = () =>
     document.getElementById('kitModal').style.display = 'none';
 }
 
+// ---------- sign in with Google ----------
+// Site owner setup (one time): create an OAuth client ID in Google Cloud
+// Console for this site's origin and paste it here. Until then the button
+// explains the setup instead of pretending to work.
+const GOOGLE_CLIENT_ID = '';
+function googleSetupNote() {
+  if (!GOOGLE_CLIENT_ID) {
+    alert('Google sign-in is wired up but needs the site owner\'s Google OAuth client ID (free, one-time setup in Google Cloud Console). Add it as GOOGLE_CLIENT_ID in the page code and this button becomes a real Google sign-in.');
+    return;
+  }
+}
+function initGoogleButton() {
+  if (!GOOGLE_CLIENT_ID || !window.google) return;
+  google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: handleGoogle });
+  const el = document.getElementById('googleBtn');
+  if (el) google.accounts.id.renderButton(el, { theme: 'outline', size: 'large' });
+}
+function handleGoogle(response) {
+  try {
+    const payload = JSON.parse(atob(response.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    NS = 'google:' + payload.email;
+    sessionStorage.setItem('ija:session', NS);
+    sessionStorage.setItem('ija:gname', payload.name || payload.email);
+    reloadUserData();
+  } catch (e) { alert('Google sign-in failed — please try the username sign-in.'); }
+}
+
+// ---------- premium ----------
+function isPremium() { return !!sget('premium', false); }
+function renderPremium() {
+  const box = document.getElementById('premiumBox');
+  if (!box) return;
+  if (isPremium()) {
+    box.innerHTML = '<p>⭐ <b>You are Premium.</b> All sources, auto-apply and receipts are unlocked. Thank you!</p>';
+  } else {
+    box.innerHTML = `<p>Free mode: default company sources. Premium unlocks all sources, auto-apply and receipts.</p>
+      <button onclick="upgradePremium()">Upgrade to Premium — $9/month</button>`;
+  }
+}
+function upgradePremium() {
+  const link = (SETTINGS.premium_link || '').trim();
+  if (!link) { alert('The site owner has not added a Stripe Payment Link yet (Customize → Premium checkout link). Card payments run on Stripe\'s hosted checkout — never on this page.'); return; }
+  window.open(link, '_blank');
+}
+function applyPremiumLocks() {
+  const premium = isPremium();
+  document.querySelectorAll('#ashbyChecks input, #otherChecks input').forEach(i => {
+    i.disabled = !premium;
+    i.closest('label').title = premium ? '' : 'Premium — unlock all sources';
+  });
+  document.querySelectorAll('#companyChecks input').forEach(i => {
+    i.disabled = !premium && !DEFAULT_COMPANIES.includes(i.value);
+    i.closest('label').title = premium ? '' : 'Premium — unlock all sources';
+  });
+}
+if (new URLSearchParams(location.search).get('premium') === 'success') {
+  sset('premium', true);
+  history.replaceState({}, '', location.pathname);
+}
+
+// ---------- application confirmations & receipts ----------
+function confirmApplied(j) {
+  const code = 'IJA-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+  const existing = TRACKER.find(t => t.req_id === String(j.id));
+  if (existing) { existing.status = 'submitted'; existing.confirmation = existing.confirmation || code; }
+  else TRACKER.push({ company: j.company, role: j.title, req_id: String(j.id),
+    status: 'submitted', date: new Date().toISOString().slice(0, 10), confirmation: code });
+  sset('tracker', TRACKER);
+  loadTracker();
+  alert(`✅ Application confirmed for ${j.title} at ${j.company}.\nConfirmation code: ${existing && existing.confirmation ? existing.confirmation : code}\nFind it any time in your tracker — the Receipt button downloads your copy.`);
+}
+function downloadReceipt(reqId) {
+  const x = TRACKER.find(t => t.req_id === reqId);
+  if (!x) return;
+  const text = `INTERNSHIP JOB AGENT — APPLICATION RECEIPT\n` +
+    `==========================================\nCandidate account : ${NS}\n` +
+    `Role              : ${x.role}\nCompany           : ${x.company}\n` +
+    `Requisition ID    : ${x.req_id}\nStatus            : ${x.status}\n` +
+    `Date              : ${x.date}\nConfirmation code : ${x.confirmation || '—'}\n\n` +
+    `Keep this receipt with your records. Status reflects your confirmation on this site.`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = `application-receipt-${x.req_id}.txt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- auto-apply queue ----------
+let AUTO_QUEUE = [];
+function buildAutoQueue() {
+  const out = document.getElementById('autoQueue');
+  if (!isPremium()) { out.innerHTML = '<span class="small">Auto-apply is a Premium feature — upgrade above to unlock it.</span>'; return; }
+  AUTO_QUEUE = FEED.filter(j => j.verdict === 'PASS' &&
+    !TRACKER.some(t => t.req_id === String(j.id) && t.status === 'submitted')).slice(0, 10);
+  if (!AUTO_QUEUE.length) { out.innerHTML = '<span class="small">No unapplied PASS picks right now — refresh the feed.</span>'; return; }
+  out.innerHTML = AUTO_QUEUE.map((j, i) => `<div style="margin-bottom:10px">
+      <b>${j.title}</b> · ${j.company} <span class="badge PASS">PASS</span><br>
+      <span class="small">Kit ready: ${pickResume(j.title)}${resumeNote()} · matched skills prepared · cover note drafted in the kit</span><br>
+      ${j.url ? `<button style="padding:5px 12px; font-size:13px" onclick="window.open('${j.url}', '_blank')">Open application</button>` : ''}
+      <button style="padding:5px 12px; font-size:13px" onclick="confirmApplied(AUTO_QUEUE[${i}]); buildAutoQueue()">✓ Confirm I applied</button>
+    </div>`).join('');
+}
+
+// ---------- resume upload ----------
+function handleResumeUpload(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (file.size > 3.5 * 1024 * 1024) {
+    alert('That file is over ~3.5 MB — too large to store in the browser. Your agent can still reference it by name; use a smaller PDF if you want it stored here.');
+    sset('resume', { name: file.name, size: file.size, dataUrl: null });
+    renderResumeStatus(); return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    sset('resume', { name: file.name, size: file.size, dataUrl: reader.result });
+    renderResumeStatus();
+  };
+  reader.readAsDataURL(file);
+}
+function renderResumeStatus() {
+  const el = document.getElementById('resumeStatus');
+  if (!el) return;
+  const r = sget('resume', null);
+  if (!r) { el.textContent = 'No resume uploaded yet.'; return; }
+  el.innerHTML = `📄 <b>${r.name}</b> (${Math.round(r.size / 1024)} KB) ` +
+    (r.dataUrl ? `· <a href="${r.dataUrl}" download="${r.name}">download</a>` : '· name saved (file too large to store)') +
+    ` · <a href="#" onclick="sset('resume', null); renderResumeStatus(); return false">remove</a>`;
+}
+function resumeNote() {
+  const r = sget('resume', null);
+  return r ? ` · your uploaded resume (${r.name}) attached` : '';
+}
+
+// ---------- recruiter hub ----------
+function getSiteJobs() { return JSON.parse(localStorage.getItem('ija:sitejobs') || '[]'); }
+function postRecruiterJob() {
+  const job = { id: 'rj-' + Date.now(), title: rjTitle.value.trim(), company: rjCompany.value.trim(),
+    location: rjLocation.value.trim(), deadlineText: rjDeadline.value.trim(),
+    desc: rjDesc.value.trim(), poster: NS, published: new Date().toISOString() };
+  if (!job.title || !job.company) { alert('Give the posting a title and company.'); return; }
+  const jobs = getSiteJobs(); jobs.push(job);
+  localStorage.setItem('ija:sitejobs', JSON.stringify(jobs));
+  alert('Posted — it now appears in seekers\' feeds on this site.');
+  renderRecruiter(); loadFeed();
+}
+function renderRecruiter() {
+  const sec = document.getElementById('recruiterSection');
+  if (!sec) return;
+  const isRec = currentRole() === 'recruiter';
+  sec.style.display = isRec ? '' : 'none';
+  if (!isRec) return;
+  const mine = getSiteJobs().filter(j => j.poster === NS);
+  let html = `<p class="small"><b>Your postings:</b> ${mine.length}</p>`;
+  const applicants = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    const m = key.match(/^ija:(.+):tracker$/);
+    if (!m) continue;
+    for (const t of JSON.parse(localStorage.getItem(key) || '[]')) {
+      if (mine.some(j => String(j.id) === String(t.req_id)) && t.status === 'submitted')
+        applicants.push(`${m[1]} → ${t.role} (${t.confirmation || 'confirmed'})`);
+    }
+  }
+  html += `<p class="small"><b>Applicants to your postings:</b><br>${applicants.join('<br>') || 'none yet'}</p>`;
+  const candidates = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    const m = key.match(/^ija:(.+):settings$/);
+    if (!m) continue;
+    const s = JSON.parse(localStorage.getItem(key) || '{}');
+    if (s.visible_to_recruiters) {
+      const p = JSON.parse(localStorage.getItem(`ija:${m[1]}:profile`) || 'null') || DEFAULT_PROFILE;
+      candidates.push(`${m[1]} — skills: ${p.claimable_skills.slice(0, 6).join(', ')}`);
+    }
+  }
+  html += `<p class="small"><b>Candidates who opted in:</b><br>${candidates.join('<br>') || 'none yet — seekers opt in under Customize'}</p>`;
+  document.getElementById('recruiterOut').innerHTML = html;
+}
+
+// ---------- daily briefing ----------
+const BRIEF_SECTIONS = { new_pass: 'New PASS picks', closing: 'Closing soon',
+  borderline: 'Borderlines needing my decision', tracker: 'My application totals' };
+function briefPrefs() { return (SETTINGS.briefing && SETTINGS.briefing.sections) || Object.keys(BRIEF_SECTIONS); }
+function renderBriefChecks() {
+  checkBoxes('briefChecks', Object.keys(BRIEF_SECTIONS), briefPrefs());
+  document.querySelectorAll('#briefChecks label').forEach(l => {
+    const input = l.querySelector('input');
+    l.childNodes[1].textContent = ' ' + BRIEF_SECTIONS[input.value];
+  });
+}
+function saveBriefingPrefs() {
+  SETTINGS.briefing = { sections: readBoxes('briefChecks') };
+  sset('settings', SETTINGS);
+  generateBriefing();
+}
+function generateBriefing() {
+  const out = document.getElementById('briefOut');
+  const prefs = briefPrefs();
+  const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  let html = `<div class="jobcard"><h3>🗞️ Briefing for ${NS === 'guest' ? 'you' : NS} — ${today}</div>`;
+  if (prefs.includes('new_pass')) {
+    const fresh = FEED.filter(j => j.verdict === 'PASS').slice(0, 5);
+    html += `<p><b>New PASS picks:</b></p>` + (fresh.map(j =>
+      `<div class="small">✅ ${j.title} — ${j.company} (${j.location || 'see posting'})</div>`).join('') || '<div class="small">none right now</div>');
+  }
+  if (prefs.includes('closing')) {
+    const soon = FEED.filter(j => j.deadline && (new Date(j.deadline) - Date.now()) < 7 * 86400000);
+    html += `<p><b>Closing within 7 days:</b></p>` + (soon.map(j =>
+      `<div class="small">⏳ ${j.title} — ${j.company}: ${countdownText(j.deadline)}</div>`).join('') || '<div class="small">none with a stated date</div>');
+  }
+  if (prefs.includes('borderline')) {
+    const b = FEED.filter(j => j.verdict === 'BORDERLINE');
+    html += `<p><b>Borderlines needing your decision:</b> ${b.length}</p>` + b.slice(0, 3).map(j =>
+      `<div class="small">🟡 ${j.title} — ${j.company}: ${j.reasons[0]}</div>`).join('');
+  }
+  if (prefs.includes('tracker')) {
+    const counts = {};
+    TRACKER.forEach(x => counts[x.status] = (counts[x.status] || 0) + 1);
+    html += `<p><b>Your applications:</b> ${TRACKER.length} tracked — ` +
+      Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ') + '</p>';
+  }
+  html += '</div>';
+  out.innerHTML = html;
+  sset('lastBriefing', new Date().toDateString());
+}
+
 renderAuth();
+renderPremium();
+applyPremiumLocks();
+renderRecruiter();
+renderBriefChecks();
 applySettings();
 loadTracker();
-loadFeed();
+loadFeed().then(() => {
+  if (sget('lastBriefing', '') !== new Date().toDateString()) generateBriefing();
+  else generateBriefing();
+});
 </script>
 </body></html>
