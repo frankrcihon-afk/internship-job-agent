@@ -219,7 +219,7 @@ const DEFAULT_PROFILE = {
 const DEFAULT_SETTINGS = { keywords:["data","analy","software","product","cyber","information","machine learning","engineer"],
   terms:["Summer 2027","Spring 2027","Fall 2027","Winter","co-op","year-round"],
   location_scope:"Anywhere in the US / remote", verdict_filter:"ALL", theme:"dark" };
-let NS = sessionStorage.getItem('ija:session') || 'guest';
+let NS = localStorage.getItem('ija:session') || sessionStorage.getItem('ija:session') || 'guest';
 function sget(k, fallback) {
   const v = localStorage.getItem(`ija:${NS}:${k}`);
   return v ? JSON.parse(v) : fallback;
@@ -720,10 +720,11 @@ function signUp() {
   if (!name || !pw) { alert('Pick a username and a password.'); return; }
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
-  users[name] = { pw: hashPw(pw), role: document.getElementById('authRole').value };
+  users[name] = { pw: hashPw(pw), role: (document.getElementById('authRole') || {}).value || 'seeker' };
   localStorage.setItem('ija:users', JSON.stringify(users));
-  NS = name; sessionStorage.setItem('ija:session', name);
+  NS = name; localStorage.setItem('ija:session', name);
   reloadUserData();
+  alert(`Account saved ✓ — welcome, ${name}. Your account lives on this device and you'll stay signed in on your next visit.`);
 }
 function signIn() {
   const name = document.getElementById('authName').value.trim();
@@ -731,11 +732,11 @@ function signIn() {
   const rec = getUsers()[name];
   const stored = typeof rec === 'string' ? rec : (rec && rec.pw);
   if (stored !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
-  NS = name; sessionStorage.setItem('ija:session', name);
+  NS = name; localStorage.setItem('ija:session', name);
   reloadUserData();
 }
 function signOut() {
-  NS = 'guest'; sessionStorage.removeItem('ija:session');
+  NS = 'guest'; localStorage.removeItem('ija:session'); sessionStorage.removeItem('ija:session');
   reloadUserData();
 }
 
@@ -797,7 +798,7 @@ function handleGoogle(response) {
   try {
     const payload = JSON.parse(atob(response.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     NS = 'google:' + payload.email;
-    sessionStorage.setItem('ija:session', NS);
+    localStorage.setItem('ija:session', NS);
     sessionStorage.setItem('ija:gname', payload.name || payload.email);
     reloadUserData();
   } catch (e) { alert('Google sign-in failed — please try the username sign-in.'); }
