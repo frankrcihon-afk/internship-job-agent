@@ -83,6 +83,11 @@
       <button class="ghost chip" data-chip="week" onclick="toggleChip(this)">🆕 Posted this week</button>
       <button class="ghost chip" data-chip="closing" onclick="toggleChip(this)">⏳ Closing soon</button>
       <button class="ghost chip" data-chip="pass" onclick="toggleChip(this)">✅ PASS only</button>
+      <span style="margin-left:10px">
+        <button class="ghost chip on" data-type="both" onclick="setType(this)">All roles</button>
+        <button class="ghost chip" data-type="intern" onclick="setType(this)">🎓 Internships</button>
+        <button class="ghost chip" data-type="job" onclick="setType(this)">💼 Jobs</button>
+      </span>
     </div>
     <div class="out"><div class="feedgrid" id="feedGrid"></div></div>
     <div style="margin-top:14px">
@@ -422,13 +427,13 @@ async function loadFeed() {
         const d = await (await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${j.id}`)).json();
         text += '\n' + stripHtml(d.content);
       } catch (e) { /* title-only check still works */ }
-      const r = gateCheck(text);
+      const r = adjustForType(j.title, gateCheck(text));
       if (r.verdict === 'FAIL') continue;
       const titleHits = kw.filter(k => j.title.toLowerCase().includes(k));
       const age = daysAgo(j.first_published);
       const score = (r.verdict === 'PASS' ? 100 : 40) + Math.max(0, 20 - age) + titleHits.length * 5;
       checked.push({ board, company: COMPANIES[board], id: j.id, title: j.title,
-        url: j.absolute_url, location: (j.location && j.location.name) || '',
+        url: j.absolute_url, jtype: jobType(j.title), location: (j.location && j.location.name) || '',
         published: j.first_published, verdict: r.verdict, reasons: r.reasons,
         hits: titleHits, age, score,
         source: `Greenhouse · ${COMPANIES[board]} careers site`,
@@ -463,12 +468,12 @@ async function loadFeed() {
   renderFeed();
 }
 function makePick(o, kw) {
-  const r = gateCheck(o.title + '\n' + (o.text || ''));
+  const r = adjustForType(o.title, gateCheck(o.title + '\n' + (o.text || '')));
   if (r.verdict === 'FAIL') return null;
   const titleHits = kw.filter(k => o.title.toLowerCase().includes(k));
   const age = daysAgo(o.published);
   const score = (r.verdict === 'PASS' ? 100 : 40) + Math.max(0, 20 - age) + titleHits.length * 5;
-  return { company: o.company, id: o.id, title: o.title, url: o.url,
+  return { company: o.company, id: o.id, title: o.title, url: o.url, jtype: jobType(o.title),
     location: o.location || '', published: o.published, verdict: r.verdict,
     reasons: r.reasons, hits: titleHits, age, score, source: o.source,
     deadline: extractDeadline(o.text || ''),
@@ -477,6 +482,19 @@ function makePick(o, kw) {
 // Closing dates: boards don't publish a deadline field, so pull one from the
 // posting text when the company states it ("apply by December 18, 2026").
 // No stated date -> no countdown is shown. Never invented.
+function jobType(title) {
+  return /intern|co-op|coop|apprentice/i.test(title) ? 'internship' : 'job';
+}
+// Full-time jobs aren't failed just for lacking an intern signal — that one
+// reason is set aside for them; every other gate (skills, enrollment) stands.
+function adjustForType(title, r) {
+  if (jobType(title) === 'internship') return r;
+  const rest = r.reasons.filter(x => !x.includes('does not signal'));
+  if (r.verdict === 'FAIL' && rest.length === 0)
+    return { verdict: 'PASS', reasons: ['full-time role — intern signal not required'] };
+  if (r.verdict === 'FAIL') return { verdict: 'FAIL', reasons: rest.length ? rest : r.reasons };
+  return { verdict: r.verdict, reasons: rest.length ? rest : r.reasons };
+}
 function extractDeadline(text) {
   const m = text.match(/(?:apply by|application deadline|deadline|applications close|closing date|apply before|submit by)[:\s]*([A-Z][a-z]+ \d{1,2},? \d{4}|\d{1,2}\/\d{1,2}\/\d{4})/i);
   if (!m) return null;
@@ -549,6 +567,12 @@ async function fetchRemotive(kw) {
       text: stripHtml(j.description), source: 'Remotive job board' }, kw))
     .filter(Boolean);
 }
+let TYPE_FILTER = 'both';
+function setType(btn) {
+  TYPE_FILTER = btn.dataset.type;
+  document.querySelectorAll('[data-type]').forEach(b => b.classList.toggle('on', b === btn));
+  renderFeed();
+}
 const CHIPS = { remote: false, week: false, closing: false, pass: false };
 function toggleChip(btn) {
   const k = btn.dataset.chip;
@@ -573,6 +597,8 @@ function renderFeed() {
   const sort = document.getElementById('feedSort').value;
   const vf = document.getElementById('feedVerdict').value;
   let jobs = FEED.filter(j => {
+    if (TYPE_FILTER === 'intern' && j.jtype !== 'internship') return false;
+    if (TYPE_FILTER === 'job' && j.jtype !== 'job') return false;
     if (vf !== 'ALL' && j.verdict !== vf) return false;
     if (CHIPS.pass && j.verdict !== 'PASS') return false;
     if (CHIPS.week && j.age > 7) return false;
@@ -595,7 +621,7 @@ function renderFeed() {
     return `<div class="jobcard">
       <h3>${j.url ? `<a href="${j.url}" target="_blank">${j.title}</a>` : `${j.title} <span class="small">(apply on this site)</span>`}</h3>
       <div class="meta">${j.company} · ${j.location || 'see posting'} · posted ${j.age === 0 ? 'today' : j.age + 'd ago'} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
-      <span class="badge ${j.verdict}">${j.verdict}</span>
+      <span class="badge ${j.verdict}">${j.verdict}</span> <span class="badge" style="background:var(--card2)">${j.jtype === 'internship' ? '🎓 Internship' : '💼 Job'}</span>
       <div class="meta" style="margin-top:6px">${countdownText(j.deadline)} · Fill risk: <b>${fillRisk(j.age)[0]}</b> (est.)</div>
       <div class="why">${j.verdict === 'PASS'
         ? `Why this pick: matches your ${j.hits.join(', ') || 'target'} keywords and clears every gate in your profile.`
