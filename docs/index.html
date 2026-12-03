@@ -50,8 +50,14 @@
 <main>
   <section style="grid-column:1/-1">
     <h2>📰 Your curated feed — live from company boards</h2>
-    <p class="hint">Pulled live from each company's own Greenhouse board right now, filtered to internships matching your role keywords, gate-checked against your profile, and ranked best-fit first. FAILs never reach your feed.</p>
+    <p class="hint">Pulled live right now from Greenhouse, Lever and Ashby boards (the systems behind most company career sites) plus the RemoteOK and Remotive job boards — filtered to internships matching your role keywords, gate-checked against your profile, and ranked best-fit first. FAILs never reach your feed.</p>
+    <p class="small" style="margin:0 0 4px">Greenhouse companies</p>
     <div class="checks" id="companyChecks"></div>
+    <p class="small" style="margin:0 0 4px">Ashby companies</p>
+    <div class="checks" id="ashbyChecks"></div>
+    <p class="small" style="margin:0 0 4px">Lever companies & job boards</p>
+    <div class="checks" id="otherChecks"></div>
+    <div id="bigBoards" style="margin:10px 0"></div>
     <button onclick="loadFeed()">↻ Refresh my feed</button>
     <span class="small" id="feedStatus"></span>
     <div class="row" style="margin-top:10px">
@@ -303,6 +309,35 @@ document.querySelectorAll('#companyChecks label').forEach(l => {
   const input = l.querySelector('input');
   l.childNodes[1].textContent = ' ' + COMPANIES[input.value];
 });
+const ASHBY = { openai:'OpenAI', ramp:'Ramp', linear:'Linear', perplexity:'Perplexity', notion:'Notion' };
+checkBoxes('ashbyChecks', Object.keys(ASHBY), Object.keys(ASHBY));
+document.querySelectorAll('#ashbyChecks label').forEach(l => {
+  const input = l.querySelector('input');
+  l.childNodes[1].textContent = ' ' + ASHBY[input.value];
+});
+const OTHER_SOURCES = { 'lever:zoox':'Zoox (Lever)', 'remoteok':'RemoteOK', 'remotive':'Remotive' };
+checkBoxes('otherChecks', Object.keys(OTHER_SOURCES), Object.keys(OTHER_SOURCES));
+document.querySelectorAll('#otherChecks label').forEach(l => {
+  const input = l.querySelector('input');
+  l.childNodes[1].textContent = ' ' + OTHER_SOURCES[input.value];
+});
+// The big boards (LinkedIn, Indeed, Glassdoor, Handshake) don't offer open
+// feeds a web page may read — so the agent deep-links into them with your
+// search pre-filled, one click from this feed.
+function renderBigBoards() {
+  const q = encodeURIComponent('data analyst intern summer 2027');
+  const links = [
+    ['LinkedIn Jobs', `https://www.linkedin.com/jobs/search/?keywords=${q}`],
+    ['Indeed', `https://www.indeed.com/jobs?q=${q}`],
+    ['Glassdoor', `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${q}`],
+    ['Handshake', 'https://app.joinhandshake.com/job-search'],
+    ['Wellfound', 'https://wellfound.com/jobs']
+  ];
+  document.getElementById('bigBoards').innerHTML =
+    '<span class="small">Search the big boards with your query pre-filled: </span>' +
+    links.map(([n, u]) => `<a href="${u}" target="_blank" style="margin-right:12px">${n}</a>`).join('');
+}
+renderBigBoards();
 function daysAgo(iso) {
   if (!iso) return 999;
   return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
@@ -336,16 +371,87 @@ async function loadFeed() {
         url: j.absolute_url, location: (j.location && j.location.name) || '',
         published: j.first_published, verdict: r.verdict, reasons: r.reasons,
         hits: titleHits, age, score,
+        source: `Greenhouse · ${COMPANIES[board]} careers site`,
         tracked: TRACKER.some(t => t.req_id === String(j.id)) });
     }
     return checked;
   }));
-  FEED = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
+  // Other sources: Ashby boards, Lever boards, and the RemoteOK / Remotive job boards.
+  const extra = [];
+  for (const b of readBoxes('ashbyChecks')) extra.push(fetchAshby(b, kw));
+  for (const src of readBoxes('otherChecks')) {
+    if (src.startsWith('lever:')) extra.push(fetchLever(src.slice(6), kw));
+    if (src === 'remoteok') extra.push(fetchRemoteOK(kw));
+    if (src === 'remotive') extra.push(fetchRemotive(kw));
+  }
+  const extraResults = await Promise.allSettled(extra);
+  const allResults = results.concat(extraResults);
+  FEED = allResults.flatMap(r => r.status === 'fulfilled' ? r.value : [])
     .sort((a, b) => b.score - a.score).slice(0, 60);
-  const failed = results.filter(r => r.status === 'rejected').length;
-  status.textContent = ` ${FEED.length} curated picks from ${boards.length - failed} boards` +
-    (failed ? ` (${failed} board(s) unreachable)` : '') + ' · explore with search, sort and filters';
+  const failed = allResults.filter(r => r.status === 'rejected').length;
+  const totalSources = boards.length + extra.length;
+  status.textContent = ` ${FEED.length} curated picks from ${totalSources - failed} sources` +
+    (failed ? ` (${failed} source(s) unreachable)` : '') + ' · explore with search, sort and filters';
   renderFeed();
+}
+function makePick(o, kw) {
+  const r = gateCheck(o.title + '\n' + (o.text || ''));
+  if (r.verdict === 'FAIL') return null;
+  const titleHits = kw.filter(k => o.title.toLowerCase().includes(k));
+  const age = daysAgo(o.published);
+  const score = (r.verdict === 'PASS' ? 100 : 40) + Math.max(0, 20 - age) + titleHits.length * 5;
+  return { company: o.company, id: o.id, title: o.title, url: o.url,
+    location: o.location || '', published: o.published, verdict: r.verdict,
+    reasons: r.reasons, hits: titleHits, age, score, source: o.source,
+    tracked: TRACKER.some(t => t.req_id === String(o.id)) };
+}
+async function fetchAshby(board, kw) {
+  const name = ASHBY[board];
+  const res = await fetch(`https://api.ashbyhq.com/posting-api/job-board/${board}`);
+  if (!res.ok) throw new Error(board);
+  const data = await res.json();
+  return (data.jobs || [])
+    .filter(j => j.title.toLowerCase().includes('intern') && kw.some(k => j.title.toLowerCase().includes(k)))
+    .map(j => makePick({ company: name, id: j.id, title: j.title, url: j.jobUrl,
+      location: j.location || '', published: j.publishedAt,
+      text: stripHtml(j.descriptionHtml), source: `Ashby · ${name} careers site` }, kw))
+    .filter(Boolean);
+}
+async function fetchLever(slug, kw) {
+  const name = slug.charAt(0).toUpperCase() + slug.slice(1);
+  const res = await fetch(`https://api.lever.co/v0/postings/${slug}?mode=json`);
+  if (!res.ok) throw new Error(slug);
+  const data = await res.json();
+  return (Array.isArray(data) ? data : [])
+    .filter(j => j.text.toLowerCase().includes('intern') && kw.some(k => j.text.toLowerCase().includes(k)))
+    .map(j => makePick({ company: name, id: j.id, title: j.text, url: j.hostedUrl,
+      location: (j.categories && j.categories.location) || '',
+      published: j.createdAt ? new Date(j.createdAt).toISOString() : null,
+      text: j.descriptionPlain || '', source: `Lever · ${name} careers site` }, kw))
+    .filter(Boolean);
+}
+async function fetchRemoteOK(kw) {
+  const res = await fetch('https://remoteok.com/api');
+  if (!res.ok) throw new Error('remoteok');
+  const data = await res.json();
+  return data.slice(1)
+    .filter(j => j.position && j.position.toLowerCase().includes('intern') &&
+      kw.some(k => j.position.toLowerCase().includes(k)))
+    .map(j => makePick({ company: j.company, id: 'rok-' + j.id, title: j.position, url: j.url,
+      location: j.location || 'Remote', published: j.date,
+      text: stripHtml(j.description), source: 'RemoteOK job board' }, kw))
+    .filter(Boolean);
+}
+async function fetchRemotive(kw) {
+  const res = await fetch('https://remotive.com/api/remote-jobs?limit=100');
+  if (!res.ok) throw new Error('remotive');
+  const data = await res.json();
+  return (data.jobs || [])
+    .filter(j => j.title.toLowerCase().includes('intern') && kw.some(k => j.title.toLowerCase().includes(k)))
+    .map(j => makePick({ company: j.company_name, id: 'rem-' + j.id, title: j.title, url: j.url,
+      location: j.candidate_required_location || 'Remote', published: j.publication_date,
+      text: stripHtml(j.description), source: 'Remotive job board' }, kw))
+    .filter(Boolean);
 }
 function renderFeed() {
   const grid = document.getElementById('feedGrid');
@@ -371,7 +477,7 @@ function renderFeed() {
       <div id="details-${i}" style="display:none" class="small">
         Matched keywords: ${j.hits.join(', ') || '—'}<br>
         Gate detail: ${j.reasons.join(' · ')}<br>
-        Source: ${j.company}'s official Greenhouse board · <a href="${j.url}" target="_blank">open the posting</a>
+        Source: ${j.source || "company's official board"} · <a href="${j.url}" target="_blank">open the posting</a>
       </div>
       <button onclick="document.getElementById('details-${i}').style.display = document.getElementById('details-${i}').style.display === 'none' ? 'block' : 'none'">Details</button>
       <button onclick="trackFromFeed(${i})">＋ Track this role</button>
