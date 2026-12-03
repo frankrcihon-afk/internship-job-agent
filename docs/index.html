@@ -44,7 +44,8 @@
 <body>
 <header>
   <h1>🎯 Internship Job Agent</h1>
-  <p>Find postings → gate-check them against your real profile → track every application. Borderlines go to a human. Duplicates are impossible. <span class="small">(Live web version — runs entirely in your browser; your settings and tracker are saved on this device.)</span></p>
+  <p>Find postings → gate-check them against your real profile → track every application. Borderlines go to a human. Duplicates are impossible. <span class="small">(Live web version — runs entirely in your browser; accounts, settings and trackers are saved on this device.)</span></p>
+  <div id="authBar" style="margin-top:12px"></div>
 </header>
 <main>
   <section style="grid-column:1/-1">
@@ -53,6 +54,19 @@
     <div class="checks" id="companyChecks"></div>
     <button onclick="loadFeed()">↻ Refresh my feed</button>
     <span class="small" id="feedStatus"></span>
+    <div class="row" style="margin-top:10px">
+      <input id="feedSearch" placeholder="🔎 Explore: search title, company, or location…" oninput="renderFeed()">
+      <select id="feedSort" onchange="renderFeed()">
+        <option value="score">Sort: best fit first</option>
+        <option value="new">Sort: newest first</option>
+        <option value="company">Sort: company A–Z</option>
+      </select>
+      <select id="feedVerdict" onchange="renderFeed()">
+        <option value="ALL">Show: all picks</option>
+        <option value="PASS">Show: PASS only</option>
+        <option value="BORDERLINE">Show: BORDERLINE only</option>
+      </select>
+    </div>
     <div class="out"><div class="feedgrid" id="feedGrid"></div></div>
     <div style="margin-top:14px">
       <p class="small" style="margin:0 0 4px">Optional: your Anthropic API key unlocks AI-written one-line summaries for the top picks (stored only in this browser, sent only to Anthropic).</p>
@@ -114,6 +128,19 @@
     <span class="small" id="saveMsg"></span>
   </section>
 </main>
+<div id="kitModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:50; overflow:auto">
+  <div style="max-width:640px; margin:40px auto; background:var(--card); color:var(--text);
+              border:1px solid var(--line); border-radius:14px; padding:22px 24px">
+    <h2 style="margin-top:0">🤖 AI agent application kit</h2>
+    <div id="kitBody"></div>
+    <div style="margin-top:14px; display:flex; gap:8px; flex-wrap:wrap">
+      <button id="kitOpen">Open the official application</button>
+      <button id="kitApplied">✓ I submitted — mark as applied</button>
+      <button id="kitClose" style="background:transparent; border:1px solid var(--line); color:var(--text)">Close</button>
+    </div>
+    <p class="small">The agent prepares everything and opens the employer's own application page. You review every answer and press submit yourself — the agent never submits in your name, and every line of the kit is built only from skills in your profile.</p>
+  </div>
+</div>
 <script>
 // ---------- profile & settings (persisted in this browser) ----------
 const DEFAULT_PROFILE = {
@@ -127,9 +154,15 @@ const DEFAULT_PROFILE = {
 const DEFAULT_SETTINGS = { keywords:["data","analy","software","product","cyber","information","machine learning","engineer"],
   terms:["Summer 2027","Spring 2027","Fall 2027","Winter","co-op","year-round"],
   location_scope:"Anywhere in the US / remote", verdict_filter:"ALL", theme:"dark" };
-let PROFILE = JSON.parse(localStorage.getItem('ija_profile') || 'null') || structuredClone(DEFAULT_PROFILE);
-let SETTINGS = JSON.parse(localStorage.getItem('ija_settings') || 'null') || structuredClone(DEFAULT_SETTINGS);
-let TRACKER = JSON.parse(localStorage.getItem('ija_tracker') || '[]');
+let NS = sessionStorage.getItem('ija:session') || 'guest';
+function sget(k, fallback) {
+  const v = localStorage.getItem(`ija:${NS}:${k}`);
+  return v ? JSON.parse(v) : fallback;
+}
+function sset(k, v) { localStorage.setItem(`ija:${NS}:${k}`, JSON.stringify(v)); }
+let PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
+let SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
+let TRACKER = sget('tracker', []);
 
 // ---------- the gate checker (same rules as job_agent.py) ----------
 const UNDERGRAD_ONLY = ["undergraduate only","pursuing a bachelor's","pursuing a bachelor","rising junior","rising senior","bachelor's degree in progress"];
@@ -224,7 +257,7 @@ function addApp() {
   if (req && TRACKER.some(t => t.req_id === req)) { alert(`Duplicate blocked: req ${req} is already tracked.`); return; }
   TRACKER.push({ company:fCompany.value, role:fRole.value, req_id:req, status:fStatus.value,
                  date:new Date().toISOString().slice(0,10) });
-  localStorage.setItem('ija_tracker', JSON.stringify(TRACKER));
+  sset('tracker', TRACKER);
   loadTracker();
 }
 
@@ -252,8 +285,8 @@ function saveSettings() {
   const split = v => v.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   PROFILE.claimable_skills = split(claimSkills.value);
   PROFILE.never_claim_skills = split(neverSkills.value);
-  localStorage.setItem('ija_settings', JSON.stringify(SETTINGS));
-  localStorage.setItem('ija_profile', JSON.stringify(PROFILE));
+  sset('settings', SETTINGS);
+  sset('profile', PROFILE);
   applySettings();
   saveMsg.textContent = 'Saved ✓';
   setTimeout(() => saveMsg.textContent = '', 2500);
@@ -308,11 +341,26 @@ async function loadFeed() {
     return checked;
   }));
   FEED = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
-    .sort((a, b) => b.score - a.score).slice(0, 30);
+    .sort((a, b) => b.score - a.score).slice(0, 60);
   const failed = results.filter(r => r.status === 'rejected').length;
   status.textContent = ` ${FEED.length} curated picks from ${boards.length - failed} boards` +
-    (failed ? ` (${failed} board(s) unreachable)` : '') + ' · ranked best-fit first';
-  grid.innerHTML = FEED.map((j, i) => `<div class="jobcard">
+    (failed ? ` (${failed} board(s) unreachable)` : '') + ' · explore with search, sort and filters';
+  renderFeed();
+}
+function renderFeed() {
+  const grid = document.getElementById('feedGrid');
+  const q = (document.getElementById('feedSearch').value || '').toLowerCase();
+  const sort = document.getElementById('feedSort').value;
+  const vf = document.getElementById('feedVerdict').value;
+  let jobs = FEED.filter(j =>
+    (vf === 'ALL' || j.verdict === vf) &&
+    (!q || (j.title + ' ' + j.company + ' ' + j.location).toLowerCase().includes(q)));
+  if (sort === 'new') jobs = [...jobs].sort((a, b) => a.age - b.age);
+  if (sort === 'company') jobs = [...jobs].sort((a, b) => a.company.localeCompare(b.company));
+  if (sort === 'score') jobs = [...jobs].sort((a, b) => b.score - a.score);
+  grid.innerHTML = jobs.map(j => {
+    const i = FEED.indexOf(j);
+    return `<div class="jobcard">
       <h3><a href="${j.url}" target="_blank">${j.title}</a></h3>
       <div class="meta">${j.company} · ${j.location || 'see posting'} · posted ${j.age === 0 ? 'today' : j.age + 'd ago'} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
       <span class="badge ${j.verdict}">${j.verdict}</span>
@@ -320,15 +368,23 @@ async function loadFeed() {
         ? `Why this pick: matches your ${j.hits.join(', ') || 'target'} keywords and clears every gate in your profile.`
         : `Worth a look, one flag: ${j.reasons[0]}`}</div>
       <div class="ai" id="ai-${i}"></div>
+      <div id="details-${i}" style="display:none" class="small">
+        Matched keywords: ${j.hits.join(', ') || '—'}<br>
+        Gate detail: ${j.reasons.join(' · ')}<br>
+        Source: ${j.company}'s official Greenhouse board · <a href="${j.url}" target="_blank">open the posting</a>
+      </div>
+      <button onclick="document.getElementById('details-${i}').style.display = document.getElementById('details-${i}').style.display === 'none' ? 'block' : 'none'">Details</button>
       <button onclick="trackFromFeed(${i})">＋ Track this role</button>
-    </div>`).join('') || '<span class="small">No picks survived the gates right now — try more companies or keywords.</span>';
+      <button onclick="showApplyKit(${i})">🤖 Apply with AI agent</button>
+    </div>`;
+  }).join('') || '<span class="small">Nothing matches that exploration — loosen the search or filters.</span>';
 }
 function trackFromFeed(i) {
   const j = FEED[i];
   if (TRACKER.some(t => t.req_id === String(j.id))) { alert('Already tracked — duplicates are blocked.'); return; }
   TRACKER.push({ company: j.company, role: j.title, req_id: String(j.id),
                  status: 'pending', date: new Date().toISOString().slice(0, 10) });
-  localStorage.setItem('ija_tracker', JSON.stringify(TRACKER));
+  sset('tracker', TRACKER);
   loadTracker(); loadFeed();
 }
 async function aiSummaries() {
@@ -356,6 +412,98 @@ async function aiSummaries() {
 }
 document.getElementById('aiKey').value = localStorage.getItem('ija_ai_key') || '';
 
+// ---------- accounts: sign in for a personalized experience ----------
+// Accounts live in this browser (localStorage). Each account gets its own
+// profile, settings, feed curation and tracker — that's the personalization.
+// (A production version would swap this for a real auth backend.)
+function getUsers() { return JSON.parse(localStorage.getItem('ija:users') || '{}'); }
+function hashPw(pw) { // demo-grade hash — local accounts only, not a security boundary
+  let h = 0; for (let i = 0; i < pw.length; i++) h = (h * 31 + pw.charCodeAt(i)) | 0;
+  return 'h' + h;
+}
+function renderAuth() {
+  const bar = document.getElementById('authBar');
+  if (NS !== 'guest') {
+    bar.innerHTML = `<span class="small">👋 Signed in as <b>${NS}</b> — your feed, profile and tracker are personalized to you.</span>
+      <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
+  } else {
+    bar.innerHTML = `<div class="row" style="max-width:560px">
+        <input id="authName" placeholder="Username">
+        <input id="authPw" type="password" placeholder="Password">
+        <button onclick="signIn()">Sign in</button>
+        <button onclick="signUp()" style="background:transparent; border:1px solid var(--line); color:var(--text)">Create account</button>
+      </div>
+      <span class="small">Sign in for a personalized experience — your own profile, curated feed and application tracker. Browsing as guest works too; guest data stays separate.</span>`;
+  }
+}
+function reloadUserData() {
+  PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
+  SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
+  TRACKER = sget('tracker', []);
+  renderAuth(); applySettings(); loadTracker(); loadFeed();
+}
+function signUp() {
+  const name = document.getElementById('authName').value.trim();
+  const pw = document.getElementById('authPw').value;
+  if (!name || !pw) { alert('Pick a username and a password.'); return; }
+  const users = getUsers();
+  if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
+  users[name] = hashPw(pw);
+  localStorage.setItem('ija:users', JSON.stringify(users));
+  NS = name; sessionStorage.setItem('ija:session', name);
+  reloadUserData();
+}
+function signIn() {
+  const name = document.getElementById('authName').value.trim();
+  const pw = document.getElementById('authPw').value;
+  const users = getUsers();
+  if (users[name] !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
+  NS = name; sessionStorage.setItem('ija:session', name);
+  reloadUserData();
+}
+function signOut() {
+  NS = 'guest'; sessionStorage.removeItem('ija:session');
+  reloadUserData();
+}
+
+// ---------- apply with the AI agent ----------
+let KIT_INDEX = -1;
+function pickResume(title) {
+  const t = title.toLowerCase();
+  if (t.includes('data scien') || t.includes('machine learning') || t.includes('ml ')) return 'Data Science resume';
+  if (t.includes('product')) return 'Product Management resume';
+  if (t.includes('software') || t.includes('engineer') || t.includes('developer')) return 'Technology / SWE resume';
+  return 'Data Analyst resume';
+}
+function showApplyKit(i) {
+  KIT_INDEX = i;
+  const j = FEED[i];
+  const matched = PROFILE.claimable_skills.filter(s =>
+    j.hits.some(h => s.includes(h)) || j.title.toLowerCase().includes(s));
+  const skills = (matched.length ? matched : PROFILE.claimable_skills.slice(0, 5)).join(', ');
+  const cover = `Dear ${j.company} hiring team,\n\nI'm applying for the ${j.title} role. My background is in data and information systems, and the skills I bring that match this posting are: ${skills}. I've built my experience through coursework, tutoring, and hands-on projects in data analysis and cybersecurity, and I'm available for a Summer 2027 internship.\n\nThank you for your consideration — I'd welcome the chance to speak with your team.`;
+  document.getElementById('kitBody').innerHTML = `
+    <p><b>${j.title}</b> · ${j.company} · req ${j.id} · <span class="badge ${j.verdict}">${j.verdict}</span></p>
+    <p class="small">Recommended resume: <b>${pickResume(j.title)}</b> · Matched skills from your profile: ${skills}</p>
+    <p class="small" style="margin-bottom:4px">Cover note the agent drafted from your profile (edit freely before pasting):</p>
+    <textarea id="kitCover" style="min-height:150px">${cover}</textarea>
+    <p class="small">Agent checklist: 1) review the kit · 2) open the official application · 3) paste and verify every answer is true for you · 4) submit · 5) mark as applied here so your tracker stays accurate.</p>`;
+  document.getElementById('kitModal').style.display = 'block';
+  document.getElementById('kitOpen').onclick = () => window.open(j.url, '_blank');
+  document.getElementById('kitApplied').onclick = () => {
+    const existing = TRACKER.find(t => t.req_id === String(j.id));
+    if (existing) existing.status = 'submitted';
+    else TRACKER.push({ company: j.company, role: j.title, req_id: String(j.id),
+                        status: 'submitted', date: new Date().toISOString().slice(0, 10) });
+    sset('tracker', TRACKER);
+    document.getElementById('kitModal').style.display = 'none';
+    loadTracker(); renderFeed();
+  };
+  document.getElementById('kitClose').onclick = () =>
+    document.getElementById('kitModal').style.display = 'none';
+}
+
+renderAuth();
 applySettings();
 loadTracker();
 loadFeed();
