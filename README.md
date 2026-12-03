@@ -1,6 +1,8 @@
 # Job Agent — an internship-hunting agent
 
 **▶ Live web app: https://frankrcihon-afk.github.io/internship-job-agent/** — the full GUI in your browser, no install. (The Python version below adds the shared CSV tracker and LLM explanations.)
+
+Built by [SumThing Data](https://linktr.ee/sumthingdata) — *Your numbers, explained.*
 A starter agent that does the same job as a human-run internship pipeline:
 **find postings → check them against your real eligibility → apply truthfully →
 track everything → only bother the human for decisions and secrets.**

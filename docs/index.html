@@ -1,13 +1,16 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Find internship and job postings, gate-check them against your real profile, and track every application. By SumThing Data — your numbers, explained.">
+<meta name="theme-color" content="#0e1420">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<title>Internship Job Agent — Live Web App</title>
+<title>Internship Job Agent — by SumThing Data</title>
 <style>
-  :root { --bg:#0f1420; --card:#1a2233; --line:#2b3852; --text:#e8edf5;
-          --muted:#93a3bd; --pass:#2fbf71; --fail:#e5534b; --warn:#e8a33d; --input:#0d1220; }
-  body.light { --bg:#f2f4f8; --card:#fff; --line:#d5dce8; --text:#182238; --muted:#5a6a85; --input:#fff; }
+  :root { --bg:#0e1420; --card:#16202f; --card2:#22304a; --line:#26344a; --text:#e8edf5;
+          --muted:#93a3bd; --pass:#7fd08c; --fail:#e5534b; --warn:#e8a33d; --input:#0d1522; }
+  body.light { --bg:#f2f4f8; --card:#fff; --card2:#e6ebf2; --line:#d5dce8; --text:#182238; --muted:#5a6a85; --input:#fff; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
   header { padding:22px 28px 6px; }
@@ -23,19 +26,19 @@
   button { background:#2f6fed; color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-size:14px; cursor:pointer; }
   button:hover { background:#2a62d4; }
   .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:13px; }
-  .PASS { background:rgba(47,191,113,.18); color:var(--pass); }
+  .PASS { background:rgba(127,208,140,.18); color:var(--pass); }
   .FAIL { background:rgba(229,83,75,.18); color:var(--fail); }
   .BORDERLINE { background:rgba(232,163,61,.18); color:var(--warn); }
   ul { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:14px; }
   table { width:100%; border-collapse:collapse; font-size:13.5px; }
   td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
-  a { color:#7aa7ff; }
+  a { color:#7fb0ff; }
   .row { display:flex; gap:8px; } .row > * { flex:1; }
   .out { margin-top:10px; } .small { color:var(--muted); font-size:12.5px; }
   .checks { display:flex; flex-wrap:wrap; gap:6px 14px; margin-bottom:10px; }
   .checks label { font-size:14px; display:flex; gap:5px; align-items:center; }
   .checks input { width:auto; margin:0; }
-  .feedgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:12px; }
+  .feedgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:12px; }
   .jobcard { border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--input); }
   .jobcard h3 { margin:0 0 4px; font-size:15px; }
   .jobcard .meta { color:var(--muted); font-size:12.5px; margin-bottom:6px; }
@@ -44,7 +47,16 @@
   .jobcard button { padding:5px 12px; font-size:13px; margin-top:8px; }
   button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
   .chip { padding:6px 12px; font-size:13px; margin:0 6px 4px 0; border-radius:999px; }
-  .chip.on { background:var(--accent, #2f6fed); background:#2f6fed; color:#fff; border-color:#2f6fed; }
+  .chip.on { background:#2f6fed; color:#fff; border-color:#2f6fed; }
+  footer { padding:4px 28px 34px; color:var(--muted); font-size:13.5px; }
+  footer p { margin:4px 0; }
+  @media (max-width:560px) {
+    header { padding:16px 16px 4px; }
+    h1 { font-size:21px; }
+    main { grid-template-columns:1fr; padding:14px 14px 24px; }
+    footer { padding:4px 16px 28px; }
+    .row { flex-wrap:wrap; }
+  }
 </style></head>
 <body>
 <header>
@@ -194,6 +206,10 @@
     <span class="small" id="saveMsg"></span>
   </section>
 </main>
+<footer>
+  <p>Built by <a href="https://linktr.ee/sumthingdata" target="_blank" rel="noopener"><b>SumThing Data</b></a> — “Your numbers, explained.” · <a href="https://www.linkedin.com/company/sumthingdata/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://www.youtube.com/@SumThingData" target="_blank" rel="noopener">YouTube</a> · <a href="https://frankrcihon.gumroad.com" target="_blank" rel="noopener">Store</a></p>
+  <p class="small">Listings come from employers' official boards and public job-board APIs — always confirm a role is still open on the posting itself before applying.</p>
+</footer>
 <div id="kitModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:50; overflow:auto">
   <div style="max-width:640px; margin:40px auto; background:var(--card); color:var(--text);
               border:1px solid var(--line); border-radius:14px; padding:22px 24px">
@@ -220,12 +236,35 @@ const DEFAULT_PROFILE = {
 const DEFAULT_SETTINGS = { keywords:["data","analy","software","product","cyber","information","machine learning","engineer"],
   terms:["Summer 2027","Spring 2027","Fall 2027","Winter","co-op","year-round"],
   location_scope:"Anywhere in the US / remote", verdict_filter:"ALL", theme:"dark" };
-let NS = localStorage.getItem('ija:session') || sessionStorage.getItem('ija:session') || 'guest';
-function sget(k, fallback) {
-  const v = localStorage.getItem(`ija:${NS}:${k}`);
-  return v ? JSON.parse(v) : fallback;
+// ---------- safe storage & network helpers ----------
+// localStorage/sessionStorage can throw (private mode, quota, disabled
+// storage). Every access goes through these wrappers so a storage failure
+// degrades to "no saved data" instead of crashing accounts, receipts or
+// saved jobs.
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+function ssDel(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+function lsKeys() { try { return Object.keys(localStorage); } catch (e) { return []; } }
+function parseJSON(str, fallback) { try { return str ? JSON.parse(str) : fallback; } catch (e) { return fallback; } }
+// Deep clone without structuredClone (missing in some webviews/older browsers — a top-level crash there would kill the whole page).
+function deepClone(o) { return JSON.parse(JSON.stringify(o)); }
+// fetch with a hard timeout: a hung board API must never leave the page
+// sitting on a spinner forever.
+async function fetchJSON(url, ms = 12000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { signal: ctl.signal }); }
+  finally { clearTimeout(t); }
 }
-function sset(k, v) { localStorage.setItem(`ija:${NS}:${k}`, JSON.stringify(v)); sbSync(k, v); }
+let NS = lsGet('ija:session') || ssGet('ija:session') || 'guest';
+function sget(k, fallback) {
+  try { const v = lsGet(`ija:${NS}:${k}`); return v ? JSON.parse(v) : fallback; }
+  catch (e) { return fallback; }
+}
+function sset(k, v) { lsSet(`ija:${NS}:${k}`, JSON.stringify(v)); try { sbSync(k, v); } catch (e) {} }
 
 // ---------- real backend (Supabase) ----------
 // Site owner: paste your project's URL + anon key (Project Settings -> API).
@@ -251,12 +290,12 @@ async function sbPullUserData() {
   const { data } = await SB.from('user_data').select('kind, data').eq('user_id', SB_USER.id);
   for (const row of data || []) {
     const localKey = Object.keys(SB_KINDS).find(k => SB_KINDS[k] === row.kind);
-    if (localKey) localStorage.setItem(`ija:${NS}:${localKey}`, JSON.stringify(row.data));
+    if (localKey) lsSet(`ija:${NS}:${localKey}`, JSON.stringify(row.data));
   }
   const { data: prof } = await SB.from('profiles').select('role, premium').eq('id', SB_USER.id).single();
   if (prof) {
     SB_ROLE = prof.role || 'seeker';
-    localStorage.setItem(`ija:${NS}:premium`, JSON.stringify(!!prof.premium));
+    lsSet(`ija:${NS}:premium`, JSON.stringify(!!prof.premium));
   }
 }
 async function sbOnSession(session) {
@@ -264,11 +303,11 @@ async function sbOnSession(session) {
   if (session && session.user) {
     SB_USER = session.user;
     NS = 'sb:' + session.user.id;
-    localStorage.setItem('ija:session', NS);
+    lsSet('ija:session', NS);
     await sbPullUserData();
   } else {
     SB_USER = null; SB_ROLE = 'seeker';
-    if (NS.startsWith('sb:')) { NS = 'guest'; localStorage.removeItem('ija:session'); }
+    if (NS.startsWith('sb:')) { NS = 'guest'; lsDel('ija:session'); }
   }
   reloadUserData();
 }
@@ -278,8 +317,8 @@ async function sbFetchSiteJobs() {
     location: j.location || '', deadlineText: j.deadline_text || '', desc: j.description || '',
     poster: j.poster, published: j.published }));
 }
-let PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
-let SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
+let PROFILE = sget('profile', null) || deepClone(DEFAULT_PROFILE);
+let SETTINGS = sget('settings', null) || deepClone(DEFAULT_SETTINGS);
 let TRACKER = sget('tracker', []);
 
 // ---------- the gate checker (same rules as job_agent.py) ----------
@@ -338,7 +377,7 @@ async function fetchBoard() {
   const out = document.getElementById('boardOut');
   out.innerHTML = '<span class="small">Pulling the live board…</span>';
   try {
-    const res = await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`);
+    const res = await fetchJSON(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`);
     if (!res.ok) throw new Error('board not found');
     const data = await res.json();
     const kw = SETTINGS.keywords.map(k => k.toLowerCase());
@@ -423,6 +462,35 @@ const COMPANIES = { andurilindustries:'Anduril', cloudflare:'Cloudflare', stripe
   reddit:'Reddit', discord:'Discord', gusto:'Gusto', squarespace:'Squarespace' };
 const DEFAULT_COMPANIES = ['andurilindustries','cloudflare','stripe','databricks','coinbase','figma','duolingo','block'];
 let FEED = [];
+let FEED_NOTICE = '';
+// Built-in snapshot used only when every live source is unreachable AND no
+// cached feed exists yet: three stable official careers boards, clearly
+// labelled as saved listings so nobody mistakes them for live picks.
+const SNAPSHOT_FEED = [
+  { board:'snapshot', company:'Anduril', id:'snap-anduril', title:'Internships — Anduril careers board',
+    url:'https://boards.greenhouse.io/andurilindustries', jtype:'internship', location:'see posting',
+    published:null, verdict:'PASS', reasons:['Saved snapshot — open the board and gate-check the posting itself'],
+    hits:['data'], age:0, score:1, source:'Saved snapshot · official careers board', deadline:null, tracked:false, snapshot:true },
+  { board:'snapshot', company:'Cloudflare', id:'snap-cloudflare', title:'Internships — Cloudflare careers board',
+    url:'https://boards.greenhouse.io/cloudflare', jtype:'internship', location:'see posting',
+    published:null, verdict:'PASS', reasons:['Saved snapshot — open the board and gate-check the posting itself'],
+    hits:['data'], age:0, score:1, source:'Saved snapshot · official careers board', deadline:null, tracked:false, snapshot:true },
+  { board:'snapshot', company:'Stripe', id:'snap-stripe', title:'Internships — Stripe careers board',
+    url:'https://boards.greenhouse.io/stripe', jtype:'internship', location:'see posting',
+    published:null, verdict:'PASS', reasons:['Saved snapshot — open the board and gate-check the posting itself'],
+    hits:['data'], age:0, score:1, source:'Saved snapshot · official careers board', deadline:null, tracked:false, snapshot:true }
+];
+// Fallback chain for the feed: last good feed cached in this browser, else
+// the built-in snapshot. Sets FEED_NOTICE so the page says what happened.
+function feedFallback() {
+  const c = parseJSON(lsGet('ija:feedcache'), null);
+  if (c && Array.isArray(c.feed) && c.feed.length) {
+    FEED_NOTICE = `Showing saved listings from ${c.at ? new Date(c.at).toLocaleString() : 'earlier'} — live boards are unreachable right now.`;
+    return c.feed.map(x => ({ ...x, age: daysAgo(x.published) }));
+  }
+  FEED_NOTICE = 'Showing saved listings (built-in snapshot) — live boards are unreachable right now.';
+  return SNAPSHOT_FEED.map(x => ({ ...x }));
+}
 checkBoxes('companyChecks', Object.keys(COMPANIES), DEFAULT_COMPANIES);
 document.querySelectorAll('#companyChecks label').forEach(l => {
   const input = l.querySelector('input');
@@ -467,9 +535,10 @@ async function loadFeed() {
   const grid = document.getElementById('feedGrid');
   status.textContent = ' Pulling live boards…';
   grid.innerHTML = '';
+  FEED_NOTICE = '';
   const kw = SETTINGS.keywords.map(k => k.toLowerCase());
   const results = await Promise.allSettled(boards.map(async board => {
-    const res = await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs`);
+    const res = await fetchJSON(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs`);
     if (!res.ok) throw new Error(board);
     const data = await res.json();
     const candidates = data.jobs.filter(j => j.title.toLowerCase().includes('intern') &&
@@ -478,7 +547,7 @@ async function loadFeed() {
     for (const j of candidates) {
       let text = j.title;
       try {
-        const d = await (await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${j.id}`)).json();
+        const d = await (await fetchJSON(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${j.id}`)).json();
         text += '\n' + stripHtml(d.content);
       } catch (e) { /* title-only check still works */ }
       const r = adjustForType(j.title, gateCheck(text));
@@ -508,17 +577,22 @@ async function loadFeed() {
   const allResults = results.concat(extraResults);
   FEED = allResults.flatMap(r => r.status === 'fulfilled' ? r.value : []);
   // Jobs posted by recruiters join the feed too (database when connected).
-  const siteJobs = SB ? await sbFetchSiteJobs() : JSON.parse(localStorage.getItem('ija:sitejobs') || '[]');
+  let siteJobs = [];
+  try { siteJobs = SB ? await sbFetchSiteJobs() : parseJSON(lsGet('ija:sitejobs'), []); }
+  catch (e) { siteJobs = []; }
   const sitePicks = siteJobs.map(sj => makePick({ company: sj.company, id: sj.id,
     title: sj.title, url: '', location: sj.location, published: sj.published,
     text: sj.desc + (sj.deadlineText ? '\nApply by ' + sj.deadlineText : ''),
     source: 'Recruiter post · on this site' }, kw)).filter(Boolean);
   FEED = sitePicks.concat(FEED)
     .sort((a, b) => b.score - a.score).slice(0, 60);
+  if (!FEED.length) FEED = feedFallback();
+  else lsSet('ija:feedcache', JSON.stringify({ at: Date.now(), feed: FEED }));
   const failed = allResults.filter(r => r.status === 'rejected').length;
   const totalSources = boards.length + extra.length;
   status.textContent = ` ${FEED.length} curated picks from ${totalSources - failed} sources` +
-    (failed ? ` (${failed} source(s) unreachable)` : '') + ' · explore with search, sort and filters';
+    (failed ? ` (${failed} source(s) unreachable)` : '') + ' · explore with search, sort and filters' +
+    (FEED_NOTICE ? ' · ' + FEED_NOTICE : '');
   renderFeed();
 }
 function makePick(o, kw) {
@@ -575,7 +649,7 @@ function fillRisk(age) {
 }
 async function fetchAshby(board, kw) {
   const name = ASHBY[board];
-  const res = await fetch(`https://api.ashbyhq.com/posting-api/job-board/${board}`);
+  const res = await fetchJSON(`https://api.ashbyhq.com/posting-api/job-board/${board}`);
   if (!res.ok) throw new Error(board);
   const data = await res.json();
   return (data.jobs || [])
@@ -587,7 +661,7 @@ async function fetchAshby(board, kw) {
 }
 async function fetchLever(slug, kw) {
   const name = slug.charAt(0).toUpperCase() + slug.slice(1);
-  const res = await fetch(`https://api.lever.co/v0/postings/${slug}?mode=json`);
+  const res = await fetchJSON(`https://api.lever.co/v0/postings/${slug}?mode=json`);
   if (!res.ok) throw new Error(slug);
   const data = await res.json();
   return (Array.isArray(data) ? data : [])
@@ -599,7 +673,7 @@ async function fetchLever(slug, kw) {
     .filter(Boolean);
 }
 async function fetchRemoteOK(kw) {
-  const res = await fetch('https://remoteok.com/api');
+  const res = await fetchJSON('https://remoteok.com/api');
   if (!res.ok) throw new Error('remoteok');
   const data = await res.json();
   return data.slice(1)
@@ -611,7 +685,7 @@ async function fetchRemoteOK(kw) {
     .filter(Boolean);
 }
 async function fetchRemotive(kw) {
-  const res = await fetch('https://remotive.com/api/remote-jobs?limit=100');
+  const res = await fetchJSON('https://remotive.com/api/remote-jobs?limit=100');
   if (!res.ok) throw new Error('remotive');
   const data = await res.json();
   return (data.jobs || [])
@@ -670,11 +744,11 @@ function renderFeed() {
     (a.deadline ? new Date(a.deadline) : new Date(8640000000000000)) -
     (b.deadline ? new Date(b.deadline) : new Date(8640000000000000)));
   if (sort === 'score') jobs = [...jobs].sort((a, b) => b.score - a.score);
-  grid.innerHTML = jobs.map(j => {
+  grid.innerHTML = (FEED_NOTICE ? `<div class="jobcard" style="grid-column:1/-1">📁 ${FEED_NOTICE}</div>` : '') + jobs.map(j => {
     const i = FEED.indexOf(j);
     return `<div class="jobcard">
       <h3>${j.url ? `<a href="${j.url}" target="_blank">${j.title}</a>` : `${j.title} <span class="small">(apply on this site)</span>`}</h3>
-      <div class="meta">${j.company} · ${j.location || 'see posting'} · posted ${j.age === 0 ? 'today' : j.age + 'd ago'} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
+      <div class="meta">${j.company} · ${j.location || 'see posting'} · ${j.snapshot ? 'saved snapshot' : 'posted ' + (j.age === 0 ? 'today' : j.age + 'd ago') + (!j.snapshot && j.age > 45 ? ' · ⚠ older listing — verify it is still open before applying' : '')} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
       <span class="badge ${j.verdict}">${j.verdict}</span> <span class="badge" style="background:var(--card2)">${j.jtype === 'internship' ? '🎓 Internship' : '💼 Job'}</span>
       <div class="meta" style="margin-top:6px">${countdownText(j.deadline)} · Fill risk: <b>${fillRisk(j.age)[0]}</b> (est.)</div>
       <div class="why">${j.verdict === 'PASS'
@@ -700,13 +774,13 @@ function trackFromFeed(i) {
   TRACKER.push({ company: j.company, role: j.title, req_id: String(j.id),
                  status: 'pending', date: new Date().toISOString().slice(0, 10) });
   sset('tracker', TRACKER);
-  loadTracker(); loadFeed();
+  loadTracker(); loadFeed().catch(() => {});
 }
 async function aiSummaries() {
   const key = document.getElementById('aiKey').value.trim() ||
-              localStorage.getItem('ija_ai_key') || '';
+              lsGet('ija_ai_key') || '';
   if (!key) { alert('Add your Anthropic API key first — the feed curation itself works without one.'); return; }
-  localStorage.setItem('ija_ai_key', key);
+  lsSet('ija_ai_key', key);
   const top = FEED.slice(0, 5);
   for (let i = 0; i < top.length; i++) {
     const el = document.getElementById('ai-' + i);
@@ -725,13 +799,13 @@ async function aiSummaries() {
     } catch (e) { if (el) el.textContent = '✨ Summary failed — check the key.'; }
   }
 }
-document.getElementById('aiKey').value = localStorage.getItem('ija_ai_key') || '';
+document.getElementById('aiKey').value = lsGet('ija_ai_key') || '';
 
 // ---------- accounts: sign in for a personalized experience ----------
 // Accounts live in this browser (localStorage). Each account gets its own
 // profile, settings, feed curation and tracker — that's the personalization.
 // (A production version would swap this for a real auth backend.)
-function getUsers() { return JSON.parse(localStorage.getItem('ija:users') || '{}'); }
+function getUsers() { return parseJSON(lsGet('ija:users'), {}); }
 function hashPw(pw) { // demo-grade hash — local accounts only, not a security boundary
   let h = 0; for (let i = 0; i < pw.length; i++) h = (h * 31 + pw.charCodeAt(i)) | 0;
   return 'h' + h;
@@ -756,7 +830,7 @@ function renderAuth() {
     return;
   }
   if (NS !== 'guest') {
-    const gname = sessionStorage.getItem('ija:gname');
+    const gname = ssGet('ija:gname');
     bar.innerHTML = `<span class="small">👋 Signed in as <b>${gname || NS}</b>${currentRole() === 'recruiter' ? ' (recruiter)' : ''} — your feed, profile and tracker are personalized to you.</span>
       <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
   } else {
@@ -782,10 +856,10 @@ async function sbGoogle() {
   await SB.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href } });
 }
 function reloadUserData() {
-  PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
-  SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
+  PROFILE = sget('profile', null) || deepClone(DEFAULT_PROFILE);
+  SETTINGS = sget('settings', null) || deepClone(DEFAULT_SETTINGS);
   TRACKER = sget('tracker', []);
-  renderAuth(); applySettings(); loadTracker(); loadFeed();
+  renderAuth(); applySettings(); loadTracker(); loadFeed().catch(() => {});
   renderPremium(); applyPremiumLocks(); renderRecruiter(); renderLike();
 }
 async function signUp() {
@@ -805,8 +879,8 @@ async function signUp() {
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
   users[name] = { pw: hashPw(pw), role: (document.getElementById('authRole') || {}).value || 'seeker' };
-  localStorage.setItem('ija:users', JSON.stringify(users));
-  NS = name; localStorage.setItem('ija:session', name);
+  lsSet('ija:users', JSON.stringify(users));
+  NS = name; lsSet('ija:session', name);
   reloadUserData();
   alert(`Account saved ✓ — welcome, ${name}. Your account lives on this device and you'll stay signed in on your next visit.`);
 }
@@ -821,12 +895,12 @@ async function signIn() {
   const rec = getUsers()[name];
   const stored = typeof rec === 'string' ? rec : (rec && rec.pw);
   if (stored !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
-  NS = name; localStorage.setItem('ija:session', name);
+  NS = name; lsSet('ija:session', name);
   reloadUserData();
 }
 async function signOut() {
   if (SB) { await SB.auth.signOut(); return; }
-  NS = 'guest'; localStorage.removeItem('ija:session'); sessionStorage.removeItem('ija:session');
+  NS = 'guest'; lsDel('ija:session'); ssDel('ija:session');
   reloadUserData();
 }
 
@@ -888,8 +962,8 @@ function handleGoogle(response) {
   try {
     const payload = JSON.parse(atob(response.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     NS = 'google:' + payload.email;
-    localStorage.setItem('ija:session', NS);
-    sessionStorage.setItem('ija:gname', payload.name || payload.email);
+    lsSet('ija:session', NS);
+    ssSet('ija:gname', payload.name || payload.email);
     reloadUserData();
   } catch (e) { alert('Google sign-in failed — please try the username sign-in.'); }
 }
@@ -1006,7 +1080,7 @@ function resumeNote() {
 }
 
 // ---------- recruiter hub ----------
-function getSiteJobs() { return JSON.parse(localStorage.getItem('ija:sitejobs') || '[]'); }
+function getSiteJobs() { return parseJSON(lsGet('ija:sitejobs'), []); }
 async function postRecruiterJob() {
   const job = { id: 'rj-' + Date.now(), title: rjTitle.value.trim(), company: rjCompany.value.trim(),
     location: rjLocation.value.trim(), deadlineText: rjDeadline.value.trim(),
@@ -1019,13 +1093,13 @@ async function postRecruiterJob() {
       location: job.location, description: job.desc, deadline_text: job.deadlineText });
     if (error) { alert('Posting failed: ' + error.message); return; }
     alert('Posted to the database — every visitor sees it in their feed now.');
-    renderRecruiter(); loadFeed();
+    renderRecruiter(); loadFeed().catch(() => {});
     return;
   }
   const jobs = getSiteJobs(); jobs.push(job);
-  localStorage.setItem('ija:sitejobs', JSON.stringify(jobs));
+  lsSet('ija:sitejobs', JSON.stringify(jobs));
   alert('Posted — it now appears in seekers\' feeds on this site.');
-  renderRecruiter(); loadFeed();
+  renderRecruiter(); loadFeed().catch(() => {});
 }
 function renderRecruiter() {
   const sec = document.getElementById('recruiterSection');
@@ -1037,24 +1111,22 @@ function renderRecruiter() {
   const mine = getSiteJobs().filter(j => j.poster === NS);
   let html = `<p class="small"><b>Your postings:</b> ${mine.length}</p>`;
   const applicants = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
+  for (const key of lsKeys()) {
     const m = key.match(/^ija:(.+):tracker$/);
     if (!m) continue;
-    for (const t of JSON.parse(localStorage.getItem(key) || '[]')) {
+    for (const t of parseJSON(lsGet(key), [])) {
       if (mine.some(j => String(j.id) === String(t.req_id)) && t.status === 'submitted')
         applicants.push(`${m[1]} → ${t.role} (${t.confirmation || 'confirmed'})`);
     }
   }
   html += `<p class="small"><b>Applicants to your postings:</b><br>${applicants.join('<br>') || 'none yet'}</p>`;
   const candidates = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
+  for (const key of lsKeys()) {
     const m = key.match(/^ija:(.+):settings$/);
     if (!m) continue;
-    const s = JSON.parse(localStorage.getItem(key) || '{}');
+    const s = parseJSON(lsGet(key), {});
     if (s.visible_to_recruiters) {
-      const p = JSON.parse(localStorage.getItem(`ija:${m[1]}:profile`) || 'null') || DEFAULT_PROFILE;
+      const p = parseJSON(lsGet(`ija:${m[1]}:profile`), null) || DEFAULT_PROFILE;
       candidates.push(`${m[1]} — skills: ${p.claimable_skills.slice(0, 6).join(', ')}`);
     }
   }
@@ -1144,7 +1216,7 @@ function renderLike() {
       });
     return;
   }
-  const likes = parseInt(localStorage.getItem('ija:likes') || '0', 10);
+  const likes = parseInt(lsGet('ija:likes') || '0', 10);
   const liked = !!sget('liked', false);
   btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${likes}`;
 }
@@ -1156,26 +1228,32 @@ async function likeSite() {
     return;
   }
   if (sget('liked', false)) return;
-  localStorage.setItem('ija:likes', String(parseInt(localStorage.getItem('ija:likes') || '0', 10) + 1));
+  lsSet('ija:likes', String(parseInt(lsGet('ija:likes') || '0', 10) + 1));
   sset('liked', true);
   renderLike();
 }
 
-renderAuth();
-renderLike();
+// Each init step runs in its own guard: a failure in one widget (Premium,
+// recruiter hub, kits, briefing…) must never take down the rest of the page.
+function safe(fn, label) { try { fn(); } catch (e) { console.warn('init step failed:', label, e); } }
+safe(renderAuth, 'auth');
+safe(renderLike, 'like');
 if (SB) {
-  SB.auth.getSession().then(({ data }) => sbOnSession(data.session));
+  SB.auth.getSession().then(({ data }) => sbOnSession(data.session)).catch(() => {});
   SB.auth.onAuthStateChange((_event, session) => sbOnSession(session));
 }
-renderPremium();
-applyPremiumLocks();
-renderRecruiter();
-renderBriefChecks();
-applySettings();
-loadTracker();
-loadFeed().then(() => {
-  if (sget('lastBriefing', '') !== new Date().toDateString()) generateBriefing();
-  else generateBriefing();
+safe(renderPremium, 'premium');
+safe(applyPremiumLocks, 'premium locks');
+safe(renderRecruiter, 'recruiter hub');
+safe(renderBriefChecks, 'briefing checks');
+safe(applySettings, 'settings');
+safe(loadTracker, 'tracker');
+loadFeed().then(() => safe(generateBriefing, 'briefing')).catch(err => {
+  console.warn('feed load failed:', err);
+  if (!FEED.length) { FEED = feedFallback(); safe(renderFeed, 'feed render'); }
+  const st = document.getElementById('feedStatus');
+  if (st) st.textContent = FEED_NOTICE ? ' ' + FEED_NOTICE : ' Live boards unreachable — tap Refresh to retry.';
+  safe(generateBriefing, 'briefing');
 });
 </script>
 </body></html>
