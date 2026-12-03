@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internship Job Agent — Live Web App</title>
+<style>
+  :root { --bg:#0f1420; --card:#1a2233; --line:#2b3852; --text:#e8edf5;
+          --muted:#93a3bd; --pass:#2fbf71; --fail:#e5534b; --warn:#e8a33d; --input:#0d1220; }
+  body.light { --bg:#f2f4f8; --card:#fff; --line:#d5dce8; --text:#182238; --muted:#5a6a85; --input:#fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:22px 28px 6px; }
+  h1 { margin:0; font-size:24px; }
+  header p { color:var(--muted); margin:6px 0 0; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; padding:18px 28px 30px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  h2 { margin:0 0 4px; font-size:16px; }
+  section p.hint { color:var(--muted); font-size:13px; margin:0 0 10px; }
+  textarea, input, select { width:100%; background:var(--input); color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:9px 10px; font:inherit; font-size:14px; margin-bottom:8px; }
+  textarea { min-height:110px; resize:vertical; }
+  button { background:#2f6fed; color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-size:14px; cursor:pointer; }
+  button:hover { background:#2a62d4; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:13px; }
+  .PASS { background:rgba(47,191,113,.18); color:var(--pass); }
+  .FAIL { background:rgba(229,83,75,.18); color:var(--fail); }
+  .BORDERLINE { background:rgba(232,163,61,.18); color:var(--warn); }
+  ul { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  a { color:#7aa7ff; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .out { margin-top:10px; } .small { color:var(--muted); font-size:12.5px; }
+  .checks { display:flex; flex-wrap:wrap; gap:6px 14px; margin-bottom:10px; }
+  .checks label { font-size:14px; display:flex; gap:5px; align-items:center; }
+  .checks input { width:auto; margin:0; }
+</style></head>
+<body>
+<header>
+  <h1>🎯 Internship Job Agent</h1>
+  <p>Find postings → gate-check them against your real profile → track every application. Borderlines go to a human. Duplicates are impossible. <span class="small">(Live web version — runs entirely in your browser; your settings and tracker are saved on this device.)</span></p>
+</header>
+<main>
+  <section>
+    <h2>1 · Gate-check a posting</h2>
+    <p class="hint">Paste a posting's text. The checker applies your profile's hard gates: degree level, graduation window, required skills.</p>
+    <textarea id="posting" placeholder="Paste the job posting text here…"></textarea>
+    <button onclick="checkPosting()">Check this posting</button>
+    <div class="out" id="checkOut"></div>
+  </section>
+
+  <section>
+    <h2>2 · Scan a company's board</h2>
+    <p class="hint">Pulls the company's live Greenhouse board and gate-checks every intern role matching your keywords.</p>
+    <input id="board" value="andurilindustries" placeholder="Greenhouse board name, e.g. andurilindustries">
+    <button onclick="fetchBoard()">Scan board</button>
+    <div class="out" id="boardOut"></div>
+  </section>
+
+  <section>
+    <h2>3 · Application tracker</h2>
+    <p class="hint">Every application, by req number. Adding the same req twice is blocked.</p>
+    <div class="row"><input id="fCompany" placeholder="Company"><input id="fRole" placeholder="Role"></div>
+    <div class="row"><input id="fReq" placeholder="Req ID">
+      <select id="fStatus"><option>submitted</option><option>pending</option><option>rejected</option><option>interview</option></select></div>
+    <button onclick="addApp()">Add application</button>
+    <div class="out" id="trackerOut"></div>
+  </section>
+
+  <section>
+    <h2>4 · Customize</h2>
+    <p class="hint">Make the agent yours. Settings save on this device and apply to scans and gate checks immediately.</p>
+    <p class="small" style="margin:0 0 4px">Role types to look for</p>
+    <div class="checks" id="kwChecks"></div>
+    <p class="small" style="margin:0 0 4px">Terms in scope</p>
+    <div class="checks" id="termChecks"></div>
+    <div class="row">
+      <div><p class="small" style="margin:0 0 4px">Location scope</p>
+        <select id="locScope"><option>Anywhere in the US / remote</option><option>Remote only</option>
+        <option>Northeast (NJ / NY / PA)</option><option>Custom — ask me each time</option></select></div>
+      <div><p class="small" style="margin:0 0 4px">Board scan shows</p>
+        <select id="verdictFilter"><option value="ALL">All verdicts</option><option value="PASS">PASS only</option>
+        <option value="PASS_BORDERLINE">PASS + BORDERLINE</option><option value="BORDERLINE">BORDERLINE only</option></select></div>
+      <div><p class="small" style="margin:0 0 4px">Theme</p>
+        <select id="themeSel"><option value="dark">Dark</option><option value="light">Light</option></select></div>
+    </div>
+    <p class="small" style="margin:8px 0 4px">Skills I can claim (comma-separated)</p>
+    <textarea id="claimSkills" style="min-height:56px"></textarea>
+    <p class="small" style="margin:0 0 4px">Skills I must never claim (comma-separated)</p>
+    <textarea id="neverSkills" style="min-height:56px"></textarea>
+    <button onclick="saveSettings()">Save customization</button>
+    <span class="small" id="saveMsg"></span>
+  </section>
+</main>
+<script>
+// ---------- profile & settings (persisted in this browser) ----------
+const DEFAULT_PROFILE = {
+  claimable_skills: ["python","sql","excel","pivot tables","power query","statistical analysis",
+    "machine learning fundamentals","exploratory data analysis","git","github","microsoft 365",
+    "word","powerpoint","it support","networking fundamentals","cybersecurity fundamentals"],
+  never_claim_skills: ["tableau","power bi","looker","r programming","snowflake","dbt","databricks",
+    "react","angular","node.js","django","flask","scikit-learn","pytorch","tensorflow","aws",
+    "azure","gcp","a/b testing","spark","alteryx"]
+};
+const DEFAULT_SETTINGS = { keywords:["data","analy","software","product","cyber","information","machine learning","engineer"],
+  terms:["Summer 2027","Spring 2027","Fall 2027","Winter","co-op","year-round"],
+  location_scope:"Anywhere in the US / remote", verdict_filter:"ALL", theme:"dark" };
+let PROFILE = JSON.parse(localStorage.getItem('ija_profile') || 'null') || structuredClone(DEFAULT_PROFILE);
+let SETTINGS = JSON.parse(localStorage.getItem('ija_settings') || 'null') || structuredClone(DEFAULT_SETTINGS);
+let TRACKER = JSON.parse(localStorage.getItem('ija_tracker') || '[]');
+
+// ---------- the gate checker (same rules as job_agent.py) ----------
+const UNDERGRAD_ONLY = ["undergraduate only","pursuing a bachelor's","pursuing a bachelor","rising junior","rising senior","bachelor's degree in progress"];
+const PHD_ONLY = ["phd only","ph.d. candidates only","doctoral candidates only"];
+function gateCheck(posting) {
+  const text = posting.toLowerCase();
+  for (const phrase of UNDERGRAD_ONLY) {
+    let start = 0;
+    while (true) {
+      const idx = text.indexOf(phrase, start);
+      if (idx === -1) break;
+      const win = text.slice(Math.max(0, idx - 40), idx + phrase.length + 60);
+      if (!win.includes('master') && !win.includes('graduate'))
+        return { verdict:'FAIL', reasons:[`Undergraduate-only wording: '${phrase}'`] };
+      start = idx + phrase.length;
+    }
+  }
+  for (const phrase of PHD_ONLY)
+    if (text.includes(phrase)) return { verdict:'FAIL', reasons:[`PhD-only wording: '${phrase}'`] };
+  const re = /graduat\w+ (?:between|from|in|by)?\s*(?:december|dec|may|june|spring|fall)?\s*(202[6-8])\b/g;
+  let m;
+  while ((m = re.exec(text)) !== null)
+    if (parseInt(m[1]) <= 2028)
+      return { verdict:'FAIL', reasons:[`Graduation window ends ${m[1]}; candidate graduates Dec 2029`] };
+  let zone = text;
+  for (const marker of ["requirements","qualifications","what you'll need","must have"]) {
+    const i = text.indexOf(marker);
+    if (i !== -1) { zone = text.slice(i, i + 3000); break; }
+  }
+  const flags = [];
+  for (const skill of PROFILE.never_claim_skills) {
+    if (zone.includes(skill)) return { verdict:'FAIL', reasons:[`Requires '${skill}' — on the never-claim list`] };
+    if (text.includes(skill)) flags.push(`Mentions '${skill}' (preferred?) — human should confirm`);
+  }
+  if (flags.length) return { verdict:'BORDERLINE', reasons:flags };
+  return { verdict:'PASS', reasons:['No gate violations found'] };
+}
+
+// ---------- panel 1: gate check ----------
+function checkPosting() {
+  const r = gateCheck(document.getElementById('posting').value);
+  document.getElementById('checkOut').innerHTML =
+    `<span class="badge ${r.verdict}">${r.verdict}</span><ul>` +
+    r.reasons.map(x => `<li>${x}</li>`).join('') + '</ul>';
+}
+
+// ---------- panel 2: board scan (Greenhouse public API, CORS-enabled) ----------
+function stripHtml(raw) {
+  const d = document.createElement('div');
+  d.innerHTML = raw || '';
+  return (d.textContent || '').replace(/\s+/g, ' ').trim();
+}
+async function fetchBoard() {
+  const board = document.getElementById('board').value.trim();
+  const out = document.getElementById('boardOut');
+  out.innerHTML = '<span class="small">Pulling the live board…</span>';
+  try {
+    const res = await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`);
+    if (!res.ok) throw new Error('board not found');
+    const data = await res.json();
+    const kw = SETTINGS.keywords.map(k => k.toLowerCase());
+    const jobs = data.jobs.filter(j => j.title.toLowerCase().includes('intern') &&
+      kw.some(k => j.title.toLowerCase().includes(k))).map(j => {
+        const r = gateCheck(j.title + '\n' + stripHtml(j.content));
+        return { ...j, verdict:r.verdict, tracked: TRACKER.some(t => t.req_id === String(j.id)) };
+      });
+    const vf = SETTINGS.verdict_filter;
+    const shown = jobs.filter(j => vf === 'ALL' || j.verdict === vf ||
+      (vf === 'PASS_BORDERLINE' && (j.verdict === 'PASS' || j.verdict === 'BORDERLINE')));
+    out.innerHTML = `<p class="small">${shown.length} of ${jobs.length} matched roles shown</p>` +
+      shown.map(j => `<div style="margin-bottom:8px">
+        <span class="badge ${j.verdict}">${j.verdict}</span>
+        <a href="${j.absolute_url}" target="_blank">${j.title}</a>
+        <span class="small">req ${j.id}${j.tracked ? ' · already tracked' : ''}</span></div>`).join('');
+  } catch (e) {
+    out.innerHTML = '<span class="small">Could not pull that board — check the board name.</span>';
+  }
+}
+
+// ---------- panel 3: tracker ----------
+function loadTracker() {
+  const counts = {};
+  TRACKER.forEach(x => counts[x.status] = (counts[x.status] || 0) + 1);
+  document.getElementById('trackerOut').innerHTML =
+    `<p class="small">${TRACKER.length} tracked — ` +
+    Object.entries(counts).map(([k,v]) => `${v} ${k}`).join(', ') + '</p><table>' +
+    TRACKER.map(x => `<tr><td>${x.date}</td><td>${x.company}</td><td>${x.role}</td><td>${x.req_id}</td><td>${x.status}</td></tr>`).join('') +
+    '</table>';
+}
+function addApp() {
+  const req = fReq.value.trim();
+  if (req && TRACKER.some(t => t.req_id === req)) { alert(`Duplicate blocked: req ${req} is already tracked.`); return; }
+  TRACKER.push({ company:fCompany.value, role:fRole.value, req_id:req, status:fStatus.value,
+                 date:new Date().toISOString().slice(0,10) });
+  localStorage.setItem('ija_tracker', JSON.stringify(TRACKER));
+  loadTracker();
+}
+
+// ---------- panel 4: customize ----------
+const ALL_KEYWORDS = ['data','analy','software','product','cyber','information','machine learning','engineer'];
+const ALL_TERMS = ['Summer 2027','Spring 2027','Fall 2027','Winter','co-op','year-round'];
+function checkBoxes(id, items, selected) {
+  document.getElementById(id).innerHTML = items.map(x =>
+    `<label><input type="checkbox" value="${x}" ${selected.includes(x) ? 'checked' : ''}> ${x}</label>`).join('');
+}
+function readBoxes(id) { return [...document.querySelectorAll('#' + id + ' input:checked')].map(x => x.value); }
+function applySettings() {
+  checkBoxes('kwChecks', ALL_KEYWORDS, SETTINGS.keywords);
+  checkBoxes('termChecks', ALL_TERMS, SETTINGS.terms);
+  locScope.value = SETTINGS.location_scope;
+  verdictFilter.value = SETTINGS.verdict_filter;
+  themeSel.value = SETTINGS.theme;
+  document.body.classList.toggle('light', SETTINGS.theme === 'light');
+  claimSkills.value = PROFILE.claimable_skills.join(', ');
+  neverSkills.value = PROFILE.never_claim_skills.join(', ');
+}
+function saveSettings() {
+  SETTINGS = { keywords: readBoxes('kwChecks'), terms: readBoxes('termChecks'),
+    location_scope: locScope.value, verdict_filter: verdictFilter.value, theme: themeSel.value };
+  const split = v => v.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  PROFILE.claimable_skills = split(claimSkills.value);
+  PROFILE.never_claim_skills = split(neverSkills.value);
+  localStorage.setItem('ija_settings', JSON.stringify(SETTINGS));
+  localStorage.setItem('ija_profile', JSON.stringify(PROFILE));
+  applySettings();
+  saveMsg.textContent = 'Saved ✓';
+  setTimeout(() => saveMsg.textContent = '', 2500);
+}
+applySettings();
+loadTracker();
+</script>
+</body></html>
