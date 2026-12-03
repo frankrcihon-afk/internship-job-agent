@@ -40,6 +40,9 @@
   .jobcard .why { font-size:13.5px; color:var(--text); }
   .jobcard .ai { font-size:13.5px; color:var(--muted); font-style:italic; margin-top:6px; }
   .jobcard button { padding:5px 12px; font-size:13px; margin-top:8px; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .chip { padding:6px 12px; font-size:13px; margin:0 6px 4px 0; border-radius:999px; }
+  .chip.on { background:var(--accent, #2f6fed); background:#2f6fed; color:#fff; border-color:#2f6fed; }
 </style></head>
 <body>
 <header>
@@ -61,10 +64,11 @@
     <button onclick="loadFeed()">↻ Refresh my feed</button>
     <span class="small" id="feedStatus"></span>
     <div class="row" style="margin-top:10px">
-      <input id="feedSearch" placeholder="🔎 Explore: search title, company, or location…" oninput="renderFeed()">
+      <input id="feedSearch" placeholder="🔎 Just type what you want: “remote data intern”, “product intern in Chicago”, “newest software roles”…" oninput="renderFeed()">
       <select id="feedSort" onchange="renderFeed()">
         <option value="score">Sort: best fit first</option>
         <option value="new">Sort: newest first</option>
+        <option value="closing">Sort: closing soonest</option>
         <option value="company">Sort: company A–Z</option>
       </select>
       <select id="feedVerdict" onchange="renderFeed()">
@@ -72,6 +76,12 @@
         <option value="PASS">Show: PASS only</option>
         <option value="BORDERLINE">Show: BORDERLINE only</option>
       </select>
+    </div>
+    <div style="margin-top:8px" id="chips">
+      <button class="ghost chip" data-chip="remote" onclick="toggleChip(this)">🌐 Remote only</button>
+      <button class="ghost chip" data-chip="week" onclick="toggleChip(this)">🆕 Posted this week</button>
+      <button class="ghost chip" data-chip="closing" onclick="toggleChip(this)">⏳ Closing soon</button>
+      <button class="ghost chip" data-chip="pass" onclick="toggleChip(this)">✅ PASS only</button>
     </div>
     <div class="out"><div class="feedgrid" id="feedGrid"></div></div>
     <div style="margin-top:14px">
@@ -372,6 +382,7 @@ async function loadFeed() {
         published: j.first_published, verdict: r.verdict, reasons: r.reasons,
         hits: titleHits, age, score,
         source: `Greenhouse · ${COMPANIES[board]} careers site`,
+        deadline: extractDeadline(text),
         tracked: TRACKER.some(t => t.req_id === String(j.id)) });
     }
     return checked;
@@ -403,7 +414,35 @@ function makePick(o, kw) {
   return { company: o.company, id: o.id, title: o.title, url: o.url,
     location: o.location || '', published: o.published, verdict: r.verdict,
     reasons: r.reasons, hits: titleHits, age, score, source: o.source,
+    deadline: extractDeadline(o.text || ''),
     tracked: TRACKER.some(t => t.req_id === String(o.id)) };
+}
+// Closing dates: boards don't publish a deadline field, so pull one from the
+// posting text when the company states it ("apply by December 18, 2026").
+// No stated date -> no countdown is shown. Never invented.
+function extractDeadline(text) {
+  const m = text.match(/(?:apply by|application deadline|deadline|applications close|closing date|apply before|submit by)[:\s]*([A-Z][a-z]+ \d{1,2},? \d{4}|\d{1,2}\/\d{1,2}\/\d{4})/i);
+  if (!m) return null;
+  const d = new Date(m[1]);
+  return isNaN(d) ? null : d.toISOString();
+}
+function countdownText(iso) {
+  if (!iso) return '⏳ No closing date listed by the company';
+  const ms = new Date(iso) - Date.now();
+  const dateStr = new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (ms < 0) return `⏳ Listed closing date passed (${dateStr}) — verify on the posting`;
+  const days = Math.floor(ms / 86400000);
+  const hours = Math.floor((ms % 86400000) / 3600000);
+  return days > 0 ? `⏳ Closes in ${days}d ${hours}h · ${dateStr}` : `⏳ Closes in ${hours}h · ${dateStr}`;
+}
+// Fill risk is an ESTIMATE from posting age (intern roles typically fill in
+// 30–60 days). Employers do not publish applicant counts or fill odds —
+// any exact number would be made up, so the card labels this as an estimate.
+function fillRisk(age) {
+  if (age <= 7) return ['Low', 'fresh posting — few applicants so far, most likely'];
+  if (age <= 21) return ['Medium', 'in the main application window'];
+  if (age <= 45) return ['High', 'late window — many intern roles fill by now'];
+  return ['Very high', 'open unusually long — may be filled or evergreen'];
 }
 async function fetchAshby(board, kw) {
   const name = ASHBY[board];
@@ -453,16 +492,46 @@ async function fetchRemotive(kw) {
       text: stripHtml(j.description), source: 'Remotive job board' }, kw))
     .filter(Boolean);
 }
+const CHIPS = { remote: false, week: false, closing: false, pass: false };
+function toggleChip(btn) {
+  const k = btn.dataset.chip;
+  CHIPS[k] = !CHIPS[k];
+  btn.classList.toggle('on', CHIPS[k]);
+  renderFeed();
+}
+// Natural-language understanding for the explore box: plain phrases become
+// filters. Stopwords drop out; "remote" and place names steer the location
+// match; every remaining word must appear in the role's title/company/location.
+const NL_STOP = new Set(['find', 'me', 'show', 'jobs', 'job', 'looking', 'for', 'a', 'the',
+  'with', 'in', 'at', 'of', 'and', 'or', 'internships', 'internship', 'roles', 'role',
+  'positions', 'openings', 'please', 'want', 'need', 'get']);
+function parseNL(q) {
+  const words = q.toLowerCase().split(/[^a-z0-9+#.]+/).filter(w => w && !NL_STOP.has(w));
+  return words.map(w => w === 'internships' || w === 'internship' ? 'intern' : w);
+}
 function renderFeed() {
   const grid = document.getElementById('feedGrid');
-  const q = (document.getElementById('feedSearch').value || '').toLowerCase();
+  const rawQ = (document.getElementById('feedSearch').value || '');
+  const terms = parseNL(rawQ);
   const sort = document.getElementById('feedSort').value;
   const vf = document.getElementById('feedVerdict').value;
-  let jobs = FEED.filter(j =>
-    (vf === 'ALL' || j.verdict === vf) &&
-    (!q || (j.title + ' ' + j.company + ' ' + j.location).toLowerCase().includes(q)));
+  let jobs = FEED.filter(j => {
+    if (vf !== 'ALL' && j.verdict !== vf) return false;
+    if (CHIPS.pass && j.verdict !== 'PASS') return false;
+    if (CHIPS.week && j.age > 7) return false;
+    if (CHIPS.remote && !(j.location || '').toLowerCase().includes('remote')) return false;
+    if (CHIPS.closing && !(j.deadline && (new Date(j.deadline) - Date.now()) < 14 * 86400000)) return false;
+    if (terms.length) {
+      const hay = (j.title + ' ' + j.company + ' ' + (j.location || '') + ' ' + (j.source || '')).toLowerCase();
+      if (!terms.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
   if (sort === 'new') jobs = [...jobs].sort((a, b) => a.age - b.age);
   if (sort === 'company') jobs = [...jobs].sort((a, b) => a.company.localeCompare(b.company));
+  if (sort === 'closing') jobs = [...jobs].sort((a, b) =>
+    (a.deadline ? new Date(a.deadline) : new Date(8640000000000000)) -
+    (b.deadline ? new Date(b.deadline) : new Date(8640000000000000)));
   if (sort === 'score') jobs = [...jobs].sort((a, b) => b.score - a.score);
   grid.innerHTML = jobs.map(j => {
     const i = FEED.indexOf(j);
@@ -470,6 +539,7 @@ function renderFeed() {
       <h3><a href="${j.url}" target="_blank">${j.title}</a></h3>
       <div class="meta">${j.company} · ${j.location || 'see posting'} · posted ${j.age === 0 ? 'today' : j.age + 'd ago'} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
       <span class="badge ${j.verdict}">${j.verdict}</span>
+      <div class="meta" style="margin-top:6px">${countdownText(j.deadline)} · Fill risk: <b>${fillRisk(j.age)[0]}</b> (est.)</div>
       <div class="why">${j.verdict === 'PASS'
         ? `Why this pick: matches your ${j.hits.join(', ') || 'target'} keywords and clears every gate in your profile.`
         : `Worth a look, one flag: ${j.reasons[0]}`}</div>
@@ -477,6 +547,8 @@ function renderFeed() {
       <div id="details-${i}" style="display:none" class="small">
         Matched keywords: ${j.hits.join(', ') || '—'}<br>
         Gate detail: ${j.reasons.join(' · ')}<br>
+        Fill risk detail: ${fillRisk(j.age)[1]} — estimated from the posting's age (${j.age}d).<br>
+        Applicants so far: not published — employers and boards don't release application counts, so no honest number exists.<br>
         Source: ${j.source || "company's official board"} · <a href="${j.url}" target="_blank">open the posting</a>
       </div>
       <button onclick="document.getElementById('details-${i}').style.display = document.getElementById('details-${i}').style.display === 'none' ? 'block' : 'none'">Details</button>
