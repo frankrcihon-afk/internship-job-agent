@@ -48,6 +48,7 @@
 <body>
 <header>
   <h1>🎯 Internship Job Agent</h1>
+  <button id="likeBtn" onclick="likeSite()" style="float:right">👍 Like</button>
   <p>Find postings → gate-check them against your real profile → track every application. Borderlines go to a human. Duplicates are impossible. <span class="small">(Live web version — runs entirely in your browser; accounts, settings and trackers are saved on this device.)</span></p>
   <div id="authBar" style="margin-top:12px"></div>
 </header>
@@ -710,23 +711,8 @@ function reloadUserData() {
   PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
   SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
   TRACKER = sget('tracker', []);
-  // ---------- like button ----------
-function renderLike() {
-  const likes = parseInt(localStorage.getItem('ija:likes') || '0', 10);
-  const liked = !!sget('liked', false);
-  const btn = document.getElementById('likeBtn');
-  if (btn) btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${likes}`;
-}
-function likeSite() {
-  if (sget('liked', false)) return;
-  localStorage.setItem('ija:likes', String(parseInt(localStorage.getItem('ija:likes') || '0', 10) + 1));
-  sset('liked', true);
-  renderLike();
-}
-
-renderAuth();
-renderLike(); applySettings(); loadTracker(); loadFeed();
-  renderPremium(); applyPremiumLocks(); renderRecruiter();
+  renderAuth(); applySettings(); loadTracker(); loadFeed();
+  renderPremium(); applyPremiumLocks(); renderRecruiter(); renderLike();
 }
 function signUp() {
   const name = document.getElementById('authName').value.trim();
@@ -1016,7 +1002,22 @@ function generateBriefing() {
   sset('lastBriefing', new Date().toDateString());
 }
 
+// ---------- like button ----------
+function renderLike() {
+  const likes = parseInt(localStorage.getItem('ija:likes') || '0', 10);
+  const liked = !!sget('liked', false);
+  const btn = document.getElementById('likeBtn');
+  if (btn) btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${likes}`;
+}
+function likeSite() {
+  if (sget('liked', false)) return;
+  localStorage.setItem('ija:likes', String(parseInt(localStorage.getItem('ija:likes') || '0', 10) + 1));
+  sset('liked', true);
+  renderLike();
+}
+
 renderAuth();
+renderLike();
 renderPremium();
 applyPremiumLocks();
 renderRecruiter();
