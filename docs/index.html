@@ -33,6 +33,13 @@
   .checks { display:flex; flex-wrap:wrap; gap:6px 14px; margin-bottom:10px; }
   .checks label { font-size:14px; display:flex; gap:5px; align-items:center; }
   .checks input { width:auto; margin:0; }
+  .feedgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:12px; }
+  .jobcard { border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--input); }
+  .jobcard h3 { margin:0 0 4px; font-size:15px; }
+  .jobcard .meta { color:var(--muted); font-size:12.5px; margin-bottom:6px; }
+  .jobcard .why { font-size:13.5px; color:var(--text); }
+  .jobcard .ai { font-size:13.5px; color:var(--muted); font-style:italic; margin-top:6px; }
+  .jobcard button { padding:5px 12px; font-size:13px; margin-top:8px; }
 </style></head>
 <body>
 <header>
@@ -40,6 +47,22 @@
   <p>Find postings → gate-check them against your real profile → track every application. Borderlines go to a human. Duplicates are impossible. <span class="small">(Live web version — runs entirely in your browser; your settings and tracker are saved on this device.)</span></p>
 </header>
 <main>
+  <section style="grid-column:1/-1">
+    <h2>📰 Your curated feed — live from company boards</h2>
+    <p class="hint">Pulled live from each company's own Greenhouse board right now, filtered to internships matching your role keywords, gate-checked against your profile, and ranked best-fit first. FAILs never reach your feed.</p>
+    <div class="checks" id="companyChecks"></div>
+    <button onclick="loadFeed()">↻ Refresh my feed</button>
+    <span class="small" id="feedStatus"></span>
+    <div class="out"><div class="feedgrid" id="feedGrid"></div></div>
+    <div style="margin-top:14px">
+      <p class="small" style="margin:0 0 4px">Optional: your Anthropic API key unlocks AI-written one-line summaries for the top picks (stored only in this browser, sent only to Anthropic).</p>
+      <div class="row">
+        <input id="aiKey" type="password" placeholder="sk-ant-… (optional)">
+        <button onclick="aiSummaries()">✨ Write AI summaries for top picks</button>
+      </div>
+    </div>
+  </section>
+
   <section>
     <h2>1 · Gate-check a posting</h2>
     <p class="hint">Paste a posting's text. The checker applies your profile's hard gates: degree level, graduation window, required skills.</p>
@@ -235,7 +258,106 @@ function saveSettings() {
   saveMsg.textContent = 'Saved ✓';
   setTimeout(() => saveMsg.textContent = '', 2500);
 }
+// ---------- the curated live feed ----------
+const COMPANIES = { andurilindustries:'Anduril', cloudflare:'Cloudflare', stripe:'Stripe',
+  databricks:'Databricks', coinbase:'Coinbase', figma:'Figma', duolingo:'Duolingo',
+  block:'Block', airbnb:'Airbnb', robinhood:'Robinhood', dropbox:'Dropbox',
+  reddit:'Reddit', discord:'Discord', gusto:'Gusto', squarespace:'Squarespace' };
+const DEFAULT_COMPANIES = ['andurilindustries','cloudflare','stripe','databricks','coinbase','figma','duolingo','block'];
+let FEED = [];
+checkBoxes('companyChecks', Object.keys(COMPANIES), DEFAULT_COMPANIES);
+document.querySelectorAll('#companyChecks label').forEach(l => {
+  const input = l.querySelector('input');
+  l.childNodes[1].textContent = ' ' + COMPANIES[input.value];
+});
+function daysAgo(iso) {
+  if (!iso) return 999;
+  return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+}
+async function loadFeed() {
+  const boards = readBoxes('companyChecks');
+  const status = document.getElementById('feedStatus');
+  const grid = document.getElementById('feedGrid');
+  status.textContent = ' Pulling live boards…';
+  grid.innerHTML = '';
+  const kw = SETTINGS.keywords.map(k => k.toLowerCase());
+  const results = await Promise.allSettled(boards.map(async board => {
+    const res = await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs`);
+    if (!res.ok) throw new Error(board);
+    const data = await res.json();
+    const candidates = data.jobs.filter(j => j.title.toLowerCase().includes('intern') &&
+      kw.some(k => j.title.toLowerCase().includes(k)));
+    const checked = [];
+    for (const j of candidates) {
+      let text = j.title;
+      try {
+        const d = await (await fetch(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${j.id}`)).json();
+        text += '\n' + stripHtml(d.content);
+      } catch (e) { /* title-only check still works */ }
+      const r = gateCheck(text);
+      if (r.verdict === 'FAIL') continue;
+      const titleHits = kw.filter(k => j.title.toLowerCase().includes(k));
+      const age = daysAgo(j.first_published);
+      const score = (r.verdict === 'PASS' ? 100 : 40) + Math.max(0, 20 - age) + titleHits.length * 5;
+      checked.push({ board, company: COMPANIES[board], id: j.id, title: j.title,
+        url: j.absolute_url, location: (j.location && j.location.name) || '',
+        published: j.first_published, verdict: r.verdict, reasons: r.reasons,
+        hits: titleHits, age, score,
+        tracked: TRACKER.some(t => t.req_id === String(j.id)) });
+    }
+    return checked;
+  }));
+  FEED = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
+    .sort((a, b) => b.score - a.score).slice(0, 30);
+  const failed = results.filter(r => r.status === 'rejected').length;
+  status.textContent = ` ${FEED.length} curated picks from ${boards.length - failed} boards` +
+    (failed ? ` (${failed} board(s) unreachable)` : '') + ' · ranked best-fit first';
+  grid.innerHTML = FEED.map((j, i) => `<div class="jobcard">
+      <h3><a href="${j.url}" target="_blank">${j.title}</a></h3>
+      <div class="meta">${j.company} · ${j.location || 'see posting'} · posted ${j.age === 0 ? 'today' : j.age + 'd ago'} · req ${j.id}${j.tracked ? ' · already tracked' : ''}</div>
+      <span class="badge ${j.verdict}">${j.verdict}</span>
+      <div class="why">${j.verdict === 'PASS'
+        ? `Why this pick: matches your ${j.hits.join(', ') || 'target'} keywords and clears every gate in your profile.`
+        : `Worth a look, one flag: ${j.reasons[0]}`}</div>
+      <div class="ai" id="ai-${i}"></div>
+      <button onclick="trackFromFeed(${i})">＋ Track this role</button>
+    </div>`).join('') || '<span class="small">No picks survived the gates right now — try more companies or keywords.</span>';
+}
+function trackFromFeed(i) {
+  const j = FEED[i];
+  if (TRACKER.some(t => t.req_id === String(j.id))) { alert('Already tracked — duplicates are blocked.'); return; }
+  TRACKER.push({ company: j.company, role: j.title, req_id: String(j.id),
+                 status: 'pending', date: new Date().toISOString().slice(0, 10) });
+  localStorage.setItem('ija_tracker', JSON.stringify(TRACKER));
+  loadTracker(); loadFeed();
+}
+async function aiSummaries() {
+  const key = document.getElementById('aiKey').value.trim() ||
+              localStorage.getItem('ija_ai_key') || '';
+  if (!key) { alert('Add your Anthropic API key first — the feed curation itself works without one.'); return; }
+  localStorage.setItem('ija_ai_key', key);
+  const top = FEED.slice(0, 5);
+  for (let i = 0; i < top.length; i++) {
+    const el = document.getElementById('ai-' + i);
+    if (el) el.textContent = 'Writing summary…';
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-sonnet-4-5', max_tokens: 80,
+          messages: [{ role: 'user', content:
+            `In ONE sentence, why is this internship a good fit for a candidate whose claimable skills are: ${PROFILE.claimable_skills.join(', ')}? Role: ${top[i].title} at ${top[i].company}. Be specific and honest; no hype.` }] })
+      });
+      const data = await res.json();
+      if (el) el.textContent = '✨ ' + (data.content?.[0]?.text || 'Summary unavailable.');
+    } catch (e) { if (el) el.textContent = '✨ Summary failed — check the key.'; }
+  }
+}
+document.getElementById('aiKey').value = localStorage.getItem('ija_ai_key') || '';
+
 applySettings();
 loadTracker();
+loadFeed();
 </script>
 </body></html>
