@@ -710,7 +710,22 @@ function reloadUserData() {
   PROFILE = sget('profile', null) || structuredClone(DEFAULT_PROFILE);
   SETTINGS = sget('settings', null) || structuredClone(DEFAULT_SETTINGS);
   TRACKER = sget('tracker', []);
-  renderAuth(); applySettings(); loadTracker(); loadFeed();
+  // ---------- like button ----------
+function renderLike() {
+  const likes = parseInt(localStorage.getItem('ija:likes') || '0', 10);
+  const liked = !!sget('liked', false);
+  const btn = document.getElementById('likeBtn');
+  if (btn) btn.textContent = `${liked ? '💙 Liked' : '👍 Like'} · ${likes}`;
+}
+function likeSite() {
+  if (sget('liked', false)) return;
+  localStorage.setItem('ija:likes', String(parseInt(localStorage.getItem('ija:likes') || '0', 10) + 1));
+  sset('liked', true);
+  renderLike();
+}
+
+renderAuth();
+renderLike(); applySettings(); loadTracker(); loadFeed();
   renderPremium(); applyPremiumLocks(); renderRecruiter();
 }
 function signUp() {
